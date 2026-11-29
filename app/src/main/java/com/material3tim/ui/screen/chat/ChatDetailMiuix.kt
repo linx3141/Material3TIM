@@ -2,6 +2,9 @@ package com.material3tim.ui.screen.chat
 
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
 import com.material3tim.ui.component.rememberCachedLocalImage
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
@@ -77,6 +80,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -95,6 +99,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -117,6 +122,7 @@ import com.material3tim.ui.theme.LocalShowTopAppBar
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -275,6 +281,7 @@ internal fun ChatDetailMiuix(
     onStartVoiceRecord: () -> Unit = {},
     initialMessagesLoaded: Boolean = true,
     imeController: ChatImeController,
+    listState: LazyListState,
 ) {
     val context = LocalContext.current
     val enableBlur = LocalEnableBlur.current
@@ -284,8 +291,15 @@ internal fun ChatDetailMiuix(
     val glassMenu = remember { GlassMenuState() }
     // 聊天页顶栏始终是钉住的小标题（不展开大标题），scrollBehavior 只用于玻璃栏的滚动态样式。
     val scrollBehavior = MiuixScrollBehavior()
-    val listState = rememberLazyListState()
     val groupedMessages = remember(messages) { groupChatMessages(messages) }
+    // 聊天页是否处于导航栈顶层：不在顶层（聊天记录/图片/资料页）时禁止记录滚动锚点、
+    // 也禁止新消息自动滚动，否则隐藏期间的位置漂移会污染返回后的恢复锚点。
+    val chatNavigator = LocalNavigator.current
+    val isChatPageTop by remember(chatNavigator) {
+        androidx.compose.runtime.derivedStateOf {
+            chatNavigator.current() is Route.ChatDetail
+        }
+    }
     // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片。
     val selfGroupName = remember(atMembers) {
         atMembers.firstOrNull { it.isMe }?.name?.takeIf { it.isNotBlank() }
@@ -365,70 +379,26 @@ internal fun ChatDetailMiuix(
     // 首次拿到消息时，在「布局之前」请求滚动位置：否则 LazyColumn 会先按 index 0 渲染一帧
     // （打开聊天时先看到列表顶部），下一帧才跳过去，视觉上会闪一下。
     // requestScrollToItem 在 SideEffect（measure 之前）调用，可让第一帧就落在目标位置。
-    var initialScrollRequested by remember(chat.id) { mutableStateOf(false) }
-    // 从图片/视频查看器返回时 ChatDetail 组合可能被重建：用可保存的锚点（首条可见 index+offset）
-    // 恢复原滚动位置，避免再次执行「首次进入滚到底部」把位置丢失。
-    var savedAnchorIndex by rememberSaveable(chat.id) { mutableIntStateOf(-1) }
-    var savedAnchorOffset by rememberSaveable(chat.id) { mutableIntStateOf(0) }
-    var savedAnchorValid by rememberSaveable(chat.id) { mutableStateOf(false) }
-    // 锚点所属会话：saveable 状态可能被其它 ChatDetail 实例/旧会话复用，必须校验 chatId。
-    var savedAnchorChatId by rememberSaveable(chat.id) { mutableStateOf<String?>(null) }
-    val savedAnchorMatchesChat = savedAnchorValid &&
-        savedAnchorChatId == chat.id &&
-        savedAnchorIndex >= 0
-    // 持续记录首条可见 item（首帧定位完成后才记录，避免把未定位时的 0 当作锚点）。
-    LaunchedEffect(listState, chat.id) {
-        snapshotFlow {
-            if (!initialScrollRequested) {
-                null
-            } else {
-                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-                if (first == null) null else first.index to listState.firstVisibleItemScrollOffset
-            }
-        }.collect { anchor ->
-            if (anchor != null) {
-                savedAnchorIndex = anchor.first
-                savedAnchorOffset = anchor.second
-                savedAnchorValid = true
-                savedAnchorChatId = chat.id
-            }
-        }
+    // 首次进入滚到底部的标记按 chatId 持久化；LazyListState 由 ChatScrollStateStore 复用，
+    // 页面返回时位置天然保持，无需 index/offset 恢复。
+    val scrollHolder = remember(chat.id) { ChatScrollStateStore.holder(chat.id) }
+    var initialScrollRequested by remember(chat.id) {
+        mutableStateOf(scrollHolder.initialScrollDone)
     }
     androidx.compose.runtime.SideEffect {
         if (initialScrollRequested) return@SideEffect
-        // 消息还没到时不要标记完成：否则消息到达后会先按 index 0 渲染一帧再跳到底部（闪一下顶部）。
         if (groupedMessages.isEmpty()) return@SideEffect
-        if (savedAnchorMatchesChat) {
-            // 恢复到上次首条可见消息（measure 前请求，第一帧就在原位置，不闪底部）。
-            listState.requestScrollToItem(
-                savedAnchorIndex.coerceIn(0, groupedMessages.lastIndex.coerceAtLeast(0)),
-                savedAnchorOffset,
-            )
-        } else {
-            // 无匹配锚点（真正首次进入 / 锚点属于其它会话）：清除残留并滚到底部显示最新消息。
-            if (savedAnchorValid) {
-                savedAnchorValid = false
-                savedAnchorIndex = -1
-                savedAnchorOffset = 0
-                savedAnchorChatId = null
-            }
-            listState.requestScrollToItem(groupedMessages.lastIndex)
+        // LazyListState 由 ChatScrollStateStore 按 chatId 复用：从聊天记录/图片等子页面
+        // 返回时位置天然保持，不需要再手动恢复 index/offset。
+        // 真正新进入会话时才在布局前定位到底部；最后一条可能是高于视口的聊天记录卡片，
+        // 用最大 offset 让 LazyColumn 自己 clamp 到内容真正的末尾。
+        if (!scrollHolder.leftToChild) {
+            listState.requestScrollToItem(groupedMessages.lastIndex, Int.MAX_VALUE)
         }
         initialScrollRequested = true
+        scrollHolder.initialScrollDone = true
     }
-    // 必要时第二帧校正一次（listState 重建后 requestScrollToItem 偶尔被测量覆盖），防闪。
-    LaunchedEffect(chat.id) {
-        // 锚点必须属于当前会话，否则不校正（避免把新会话强制拉回旧 index）。
-        if (!savedAnchorMatchesChat || messages.isEmpty()) return@LaunchedEffect
-        delay(24)
-        if (listState.isScrollInProgress) return@LaunchedEffect
-        val target = savedAnchorIndex.coerceIn(0, groupedMessages.lastIndex.coerceAtLeast(0))
-        if (listState.firstVisibleItemIndex != target ||
-            kotlin.math.abs(listState.firstVisibleItemScrollOffset - savedAnchorOffset) > 2
-        ) {
-            runCatching { listState.scrollToItem(target, savedAnchorOffset) }
-        }
-    }
+
     androidx.compose.runtime.SideEffect {
         val target = olderRestoreTarget ?: return@SideEffect
         listState.requestScrollToItem(
@@ -470,19 +440,20 @@ internal fun ChatDetailMiuix(
             // 首次定位已在布局前由 requestScrollToItem 完成；这里仅作异常兜底。
             // 锚点 chatId 匹配时按锚点定位（查看器返回/组合重建）；
             // 否则（首次进入 / 串会话的旧锚点）滚到底部显示最新消息。
-            prev.count < 0 -> if (savedAnchorMatchesChat) {
-                listState.scrollToItem(
-                    savedAnchorIndex.coerceIn(0, groupedMessages.lastIndex.coerceAtLeast(0)),
-                    savedAnchorOffset,
-                )
-            } else {
-                listState.scrollToItem(groupedMessages.lastIndex.coerceAtLeast(0), 0)
-            }
+            // 首次定位 / 恢复已由上面的 SideEffect + 第二帧校正完成；
+            // 这里不再重复滚动，避免多个恢复逻辑互相覆盖造成「返回后不断上移」。
+            prev.count < 0 -> Unit
             newLastId != prev.lastId -> {
                 val lastIsMe = messages.lastOrNull()?.isMe == true
                 // 自己刚发的消息：无论当前在哪个位置都滚到底部；
                 // 别人新消息：只有当前确实在底部时才跟随，翻看历史时不打断阅读。
-                if (lastIsMe || atBottomNow) listState.animateScrollToItem(messages.lastIndex)
+                // 聊天页不在顶层（正在看聊天记录/图片等）时不要偷偷滚到底部，
+                // 否则返回时用户会看到位置被改掉。
+                if (isChatPageTop) {
+                    if (lastIsMe || atBottomNow) {
+                        listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                    }
+                }
             }
         }
         scrollAnchor = ChatScrollAnchor(
@@ -646,7 +617,21 @@ internal fun ChatDetailMiuix(
                     },
                 )
             } else {
-                Box {
+                // 顶栏头像 overlay 需要对返回按钮做真实几何测量，才能保证头像/标题
+                // 与返回按钮在同一垂直中心（不同 ROM/Glass 模式下顶栏高度并不等于 64dp）。
+                var topBarTopRoot by remember { mutableFloatStateOf(0f) }
+                var topBarLeftRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonLeftRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonRightRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonTopRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonHeightPx by remember { mutableFloatStateOf(0f) }
+                var actionsLeftRoot by remember { mutableFloatStateOf(0f) }
+                Box(
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        topBarTopRoot = coords.positionInRoot().y
+                        topBarLeftRoot = coords.positionInRoot().x
+                    },
+                ) {
                     HyperTopAppBar(
                         // 头像开启时标题由下方 overlay 绘制（标题仍居中、头像贴在标题左侧）；
                         // 关闭时保持 Miuix 原生标题渲染。
@@ -657,31 +642,53 @@ internal fun ChatDetailMiuix(
                         expandable = false,
                         isContentScrolled = listState.canScrollBackward,
                         navigationIcon = {
-                            HyperTopBarIconButton(
-                                onClick = onBack,
-                                contentDescription = stringResource(R.string.chat_detail_back),
-                                icon = MiuixIcons.Back,
-                            )
-                        },
-                        actions = {
-                            if (!chat.isGroup) {
+                            Box(
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    backButtonTopRoot = coords.positionInRoot().y
+                                    backButtonLeftRoot = coords.positionInRoot().x
+                                    backButtonRightRoot = coords.positionInRoot().x + coords.size.width
+                                    backButtonHeightPx = coords.size.height.toFloat()
+                                },
+                            ) {
                                 HyperTopBarIconButton(
-                                    onClick = comingSoon,
-                                    contentDescription = stringResource(R.string.contact_audio_call),
-                                    icon = MiuixIcons.Phone,
+                                    onClick = onBack,
+                                    contentDescription = stringResource(R.string.chat_detail_back),
+                                    icon = MiuixIcons.Back,
                                 )
                             }
-                            HyperTopBarIconButton(
-                                onClick = onOpenInfo,
-                                contentDescription = stringResource(R.string.chat_more_actions),
-                                icon = MiuixIcons.More,
-                            )
+                        },
+                        actions = {
+                            Box(
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    actionsLeftRoot = coords.positionInRoot().x
+                                },
+                            ) {
+                                if (!chat.isGroup) {
+                                    HyperTopBarIconButton(
+                                        onClick = comingSoon,
+                                        contentDescription = stringResource(R.string.contact_audio_call),
+                                        icon = MiuixIcons.Phone,
+                                    )
+                                }
+                                HyperTopBarIconButton(
+                                    onClick = onOpenInfo,
+                                    contentDescription = stringResource(R.string.chat_more_actions),
+                                    icon = MiuixIcons.More,
+                                )
+                            }
                         },
                     )
                     if (showTopBarAvatar && LocalShowTopAppBar.current) {
                         ChatTopBarTitleWithAvatarMiuix(
                             chat = chat,
                             subtitle = chatSubtitle(chat).orEmpty(),
+                            topBarTopRoot = topBarTopRoot,
+                            topBarLeftRoot = topBarLeftRoot,
+                            backButtonLeftRoot = backButtonLeftRoot,
+                            backButtonRightRoot = backButtonRightRoot,
+                            backButtonTopRoot = backButtonTopRoot,
+                            backButtonHeightPx = backButtonHeightPx,
+                            actionsLeftRoot = actionsLeftRoot,
                         )
                     }
                 }
@@ -878,7 +885,8 @@ internal fun ChatDetailMiuix(
             },
             onBackToBottom = {
                 fabScope.launch {
-                    listState.animateScrollToItem(groupedMessages.lastIndex.coerceAtLeast(0))
+                    val target = groupedMessages.lastIndex.coerceAtLeast(0)
+                    listState.animateScrollToItem(target, Int.MAX_VALUE)
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -2791,12 +2799,21 @@ private fun ChatFloatingActionsMiuix(
  * 这样无论标题多长，头像始终跟随标题左侧。
  */
 @Composable
-private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
+private fun ChatTopBarTitleWithAvatarMiuix(
+    chat: ChatItem,
+    subtitle: String,
+    topBarTopRoot: Float,
+    topBarLeftRoot: Float,
+    backButtonLeftRoot: Float,
+    backButtonRightRoot: Float,
+    backButtonTopRoot: Float,
+    backButtonHeightPx: Float,
+    actionsLeftRoot: Float,
+) {
     val density = LocalDensity.current
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val barHeight = 64.dp
-    val gapPx = with(density) { 8.dp.roundToPx() }
-    val avatarSizePx = with(density) { 44.dp.roundToPx() }
+    val gapPx = with(density) { 8.dp.toPx() }
+    val avatarSizePx = with(density) { 44.dp.toPx() }
+    val avatarSizeRoundPx = avatarSizePx.roundToInt()
     Layout(
         contents = listOf(
             {
@@ -2835,31 +2852,60 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
                 }
             },
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = statusBarTop)
-            .height(barHeight),
+        modifier = Modifier.fillMaxSize(),
         measurePolicy = object : androidx.compose.ui.layout.MultiContentMeasurePolicy {
             override fun androidx.compose.ui.layout.MeasureScope.measure(
                 measurables: List<List<androidx.compose.ui.layout.Measurable>>,
                 constraints: Constraints,
             ): androidx.compose.ui.layout.MeasureResult {
                 val avatar = measurables[0].first()
-                    .measure(Constraints.fixed(avatarSizePx, avatarSizePx))
-                val maxTitleWidth =
-                    (constraints.maxWidth - avatarSizePx * 2 - gapPx * 2).coerceAtLeast(0)
+                    .measure(Constraints.fixed(avatarSizeRoundPx, avatarSizeRoundPx))
+                val backGapPx = 6.dp.toPx()
+                val actionGapPx = 8.dp.toPx()
+                // 头像最小左边界：返回按钮右侧 6dp（绝不能压到返回按钮上）。
+                val minAvatarLeft: Float = if (backButtonHeightPx > 0f) {
+                    (backButtonRightRoot - topBarLeftRoot + backGapPx).coerceAtLeast(0f)
+                } else {
+                    avatarSizePx + gapPx
+                }
+                val minTitleLeft: Float = minAvatarLeft + avatarSizePx + gapPx
+                // 标题右边界：actions 左侧再留 8dp（测量失败时退回顶栏右侧安全区）。
+                val rightBound: Float = if (actionsLeftRoot > 0f) {
+                    actionsLeftRoot - topBarLeftRoot - actionGapPx
+                } else {
+                    constraints.maxWidth.toFloat() - avatarSizePx - gapPx
+                }
+                val maxTitleWidth: Int = (rightBound - minTitleLeft)
+                    .coerceAtLeast(0f)
+                    .toInt()
                 val title = measurables[1].first()
                     .measure(Constraints(maxWidth = maxTitleWidth))
-                val heightPx = constraints.maxHeight
-                return layout(constraints.maxWidth, heightPx) {
-                    // 标题中心 = 顶栏中心；头像右边缘 = 标题左边缘 - 8dp。
-                    val textLeft = (constraints.maxWidth / 2 - title.width / 2)
-                        .coerceAtLeast(avatarSizePx + gapPx)
-                    title.placeRelative(textLeft, (heightPx - title.height) / 2)
-                    avatar.placeRelative(
-                        (textLeft - gapPx - avatarSizePx).coerceAtLeast(0),
-                        (heightPx - avatarSizePx) / 2,
-                    )
+                val heightPx = constraints.maxHeight.toFloat()
+                return layout(constraints.maxWidth, heightPx.toInt()) {
+                    // 以真实返回按钮的垂直中心为基准（顶栏高度随 Glass/Original 模式变化）。
+                    val centerY: Float = if (backButtonHeightPx > 0f) {
+                        backButtonTopRoot - topBarTopRoot + backButtonHeightPx / 2f
+                    } else {
+                        heightPx / 2f
+                    }
+                    // 标题优先居中；标题过长时夹在头像右侧，超出部分由 Text ellipsis 处理。
+                    val titleW = title.width.toFloat()
+                    val titleH = title.height.toFloat()
+                    val naturalLeft: Float = constraints.maxWidth / 2f - titleW / 2f
+                    val maxTextLeft: Float = (rightBound - titleW).coerceAtLeast(minTitleLeft)
+                    val textLeft: Float = naturalLeft.coerceIn(minTitleLeft, maxTextLeft)
+                    val titleY: Float = (centerY - titleH / 2f)
+                        .coerceIn(0f, (heightPx - titleH).coerceAtLeast(0f))
+                    val avatarY: Float = (centerY - avatarSizePx / 2f)
+                        .coerceIn(0f, (heightPx - avatarSizePx).coerceAtLeast(0f))
+                    val avatarLeft: Float = (textLeft - gapPx - avatarSizePx)
+                        .coerceIn(
+                            minAvatarLeft,
+                            (constraints.maxWidth.toFloat() - avatarSizePx)
+                                .coerceAtLeast(minAvatarLeft),
+                        )
+                    title.placeRelative(textLeft.toInt(), titleY.toInt())
+                    avatar.placeRelative(avatarLeft.toInt(), avatarY.toInt())
                 }
             }
         },

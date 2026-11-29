@@ -1523,6 +1523,27 @@ private fun ChatDetailContent(
             Log.d("Material3Tim", "ime: chat detail keyed chat=${chat.id}")
         }
         val chatListScrollState = remember { ChatListScrollState() }
+        // 按 chatId 复用 LazyListState：聊天记录/图片页返回时无需手动恢复滚动位置。
+        val chatScrollHolder = remember(chat.id) { ChatScrollStateStore.holder(chat.id) }
+        val chatListLazyState = chatScrollHolder.listState
+        // 离开聊天页时判断去向：去子页面（聊天记录/图片/资料等）返回时保留位置；
+        // 直接回会话列表则下次视为重新打开，需要滚到底部。
+        val navForScroll = LocalNavigator.current
+        androidx.compose.runtime.DisposableEffect(chat.id) {
+            onDispose {
+                val top = navForScroll.current()
+                val toChild = top is Route.ChatRecord ||
+                    top is Route.ChatImage ||
+                    top is Route.ChatVideo ||
+                    top is Route.Forward ||
+                    top is Route.ChatInfo ||
+                    top is Route.ChatSearch
+                chatScrollHolder.leftToChild = toChild
+                if (!toChild) {
+                    chatScrollHolder.initialScrollDone = false
+                }
+            }
+        }
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
@@ -1532,6 +1553,7 @@ private fun ChatDetailContent(
             chat = chat,
             messages = messages,
             composer = composer,
+            listState = chatListLazyState,
             onBack = onBack,
             onOpenInfo = onOpenInfo,
             onSend = onSend,
@@ -1587,6 +1609,7 @@ private fun ChatDetailContent(
             chat = chat,
             messages = messages,
             composer = composer,
+            listState = chatListLazyState,
             onBack = onBack,
             onOpenInfo = onOpenInfo,
             onSend = onSend,

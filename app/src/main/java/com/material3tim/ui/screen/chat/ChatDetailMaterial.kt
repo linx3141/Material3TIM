@@ -2,6 +2,9 @@ package com.material3tim.ui.screen.chat
 
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
 import com.material3tim.ui.component.rememberCachedLocalImage
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
@@ -75,6 +78,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -252,10 +256,18 @@ internal fun ChatDetailMaterial(
     onStartVoiceRecord: () -> Unit = {},
     initialMessagesLoaded: Boolean = true,
     imeController: ChatImeController,
+    listState: LazyListState,
 ) {
     val context = LocalContext.current
-    val listState = rememberLazyListState()
     val groupedMessages = remember(messages) { groupChatMessages(messages) }
+    // 聊天页是否处于导航栈顶层：不在顶层（聊天记录/图片/资料页）时禁止记录滚动锚点、
+    // 也禁止新消息自动滚动，否则隐藏期间的位置漂移会污染返回后的恢复锚点。
+    val chatNavigator = LocalNavigator.current
+    val isChatPageTop by remember(chatNavigator) {
+        androidx.compose.runtime.derivedStateOf {
+            chatNavigator.current() is Route.ChatDetail
+        }
+    }
     // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片。
     val selfGroupName = remember(atMembers) {
         atMembers.firstOrNull { it.isMe }?.name?.takeIf { it.isNotBlank() }
@@ -335,70 +347,26 @@ internal fun ChatDetailMaterial(
     // 首次拿到消息时，在「布局之前」请求滚动位置：否则 LazyColumn 会先按 index 0 渲染一帧
     // （打开聊天时先看到列表顶部），下一帧才跳过去，视觉上会闪一下。
     // requestScrollToItem 在 SideEffect（measure 之前）调用，可让第一帧就落在目标位置。
-    var initialScrollRequested by remember(chat.id) { mutableStateOf(false) }
-    // 从图片/视频查看器返回时 ChatDetail 组合可能被重建：用可保存的锚点（首条可见 index+offset）
-    // 恢复原滚动位置，避免再次执行「首次进入滚到底部」把位置丢失。
-    var savedAnchorIndex by rememberSaveable(chat.id) { mutableIntStateOf(-1) }
-    var savedAnchorOffset by rememberSaveable(chat.id) { mutableIntStateOf(0) }
-    var savedAnchorValid by rememberSaveable(chat.id) { mutableStateOf(false) }
-    // 锚点所属会话：saveable 状态可能被其它 ChatDetail 实例/旧会话复用，必须校验 chatId。
-    var savedAnchorChatId by rememberSaveable(chat.id) { mutableStateOf<String?>(null) }
-    val savedAnchorMatchesChat = savedAnchorValid &&
-        savedAnchorChatId == chat.id &&
-        savedAnchorIndex >= 0
-    // 持续记录首条可见 item（首帧定位完成后才记录，避免把未定位时的 0 当作锚点）。
-    LaunchedEffect(listState, chat.id) {
-        snapshotFlow {
-            if (!initialScrollRequested) {
-                null
-            } else {
-                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-                if (first == null) null else first.index to listState.firstVisibleItemScrollOffset
-            }
-        }.collect { anchor ->
-            if (anchor != null) {
-                savedAnchorIndex = anchor.first
-                savedAnchorOffset = anchor.second
-                savedAnchorValid = true
-                savedAnchorChatId = chat.id
-            }
-        }
+    // 首次进入滚到底部的标记按 chatId 持久化在 holder 里；返回时 LazyListState 实例复用，
+    // 不再重新执行底部定位，也不需要 index/offset 恢复。
+    val scrollHolder = remember(chat.id) { ChatScrollStateStore.holder(chat.id) }
+    var initialScrollRequested by remember(chat.id) {
+        mutableStateOf(scrollHolder.initialScrollDone)
     }
     androidx.compose.runtime.SideEffect {
         if (initialScrollRequested) return@SideEffect
-        // 消息还没到时不要标记完成：否则消息到达后会先按 index 0 渲染一帧再跳到底部（闪一下顶部）。
         if (groupedMessages.isEmpty()) return@SideEffect
-        if (savedAnchorMatchesChat) {
-            // 恢复到上次首条可见消息（measure 前请求，第一帧就在原位置，不闪底部）。
-            listState.requestScrollToItem(
-                savedAnchorIndex.coerceIn(0, groupedMessages.lastIndex.coerceAtLeast(0)),
-                savedAnchorOffset,
-            )
-        } else {
-            // 无匹配锚点（真正首次进入 / 锚点属于其它会话）：清除残留并滚到底部显示最新消息。
-            if (savedAnchorValid) {
-                savedAnchorValid = false
-                savedAnchorIndex = -1
-                savedAnchorOffset = 0
-                savedAnchorChatId = null
-            }
-            listState.requestScrollToItem(groupedMessages.lastIndex)
+        // LazyListState 由 ChatScrollStateStore 按 chatId 复用：从聊天记录/图片等子页面
+        // 返回时位置天然保持，不需要再手动恢复 index/offset。
+        // 真正新进入会话时才在布局前定位到底部；最后一条可能是高于视口的聊天记录卡片，
+        // 用最大 offset 让 LazyColumn 自己 clamp 到内容真正的末尾。
+        if (!scrollHolder.leftToChild) {
+            listState.requestScrollToItem(groupedMessages.lastIndex, Int.MAX_VALUE)
         }
         initialScrollRequested = true
+        scrollHolder.initialScrollDone = true
     }
-    // 必要时第二帧校正一次（listState 重建后 requestScrollToItem 偶尔被测量覆盖），防闪。
-    LaunchedEffect(chat.id) {
-        // 锚点必须属于当前会话，否则不校正（避免把新会话强制拉回旧 index）。
-        if (!savedAnchorMatchesChat || messages.isEmpty()) return@LaunchedEffect
-        delay(24)
-        if (listState.isScrollInProgress) return@LaunchedEffect
-        val target = savedAnchorIndex.coerceIn(0, groupedMessages.lastIndex.coerceAtLeast(0))
-        if (listState.firstVisibleItemIndex != target ||
-            kotlin.math.abs(listState.firstVisibleItemScrollOffset - savedAnchorOffset) > 2
-        ) {
-            runCatching { listState.scrollToItem(target, savedAnchorOffset) }
-        }
-    }
+
     androidx.compose.runtime.SideEffect {
         val target = olderRestoreTarget ?: return@SideEffect
         listState.requestScrollToItem(
@@ -440,19 +408,20 @@ internal fun ChatDetailMaterial(
             // 首次定位已在布局前由 requestScrollToItem 完成；这里仅作异常兜底。
             // 锚点 chatId 匹配时按锚点定位（查看器返回/组合重建）；
             // 否则（首次进入 / 串会话的旧锚点）滚到底部显示最新消息。
-            prev.count < 0 -> if (savedAnchorMatchesChat) {
-                listState.scrollToItem(
-                    savedAnchorIndex.coerceIn(0, groupedMessages.lastIndex.coerceAtLeast(0)),
-                    savedAnchorOffset,
-                )
-            } else {
-                listState.scrollToItem(groupedMessages.lastIndex.coerceAtLeast(0), 0)
-            }
+            // 首次定位 / 恢复已由上面的 SideEffect + 第二帧校正完成；
+            // 这里不再重复滚动，避免多个恢复逻辑互相覆盖造成「返回后不断上移」。
+            prev.count < 0 -> Unit
             newLastId != prev.lastId -> {
                 val lastIsMe = messages.lastOrNull()?.isMe == true
                 // 自己刚发的消息：无论当前在哪个位置都滚到底部；
                 // 别人新消息：只有当前确实在底部时才跟随，翻看历史时不打断阅读。
-                if (lastIsMe || atBottomNow) listState.animateScrollToItem(messages.lastIndex)
+                // 聊天页不在顶层（正在看聊天记录/图片等）时不要偷偷滚到底部，
+                // 否则返回时用户会看到位置被改掉。
+                if (isChatPageTop) {
+                    if (lastIsMe || atBottomNow) {
+                        listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
+                    }
+                }
             }
         }
         scrollAnchor = ChatScrollAnchor(
@@ -823,7 +792,8 @@ internal fun ChatDetailMaterial(
             },
             onBackToBottom = {
                 fabScope.launch {
-                    listState.animateScrollToItem(groupedMessages.lastIndex.coerceAtLeast(0))
+                    val target = groupedMessages.lastIndex.coerceAtLeast(0)
+                    listState.animateScrollToItem(target, Int.MAX_VALUE)
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd),
