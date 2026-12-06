@@ -32,6 +32,15 @@ object NavigationRequests {
     /** 通知 → 打开会话的 Intent extra key（与 TimBridge 里创建 PendingIntent 时保持一致）。 */
     const val EXTRA_CHAT_ID: String = "m3tim_chat_id"
 
+    /**
+     * MiPush 离线推送点击 → 会话的真实 chatId 通常拿不到（TIM 只给 uin），
+     * 这里先带上 chatType/uin，等 UI 挂载后再解析（见 TimUiHook）。
+     */
+    const val EXTRA_PUSH_CHAT_TYPE: String = "m3tim_push_chat_type"
+
+    /** 见 [EXTRA_PUSH_CHAT_TYPE]。 */
+    const val EXTRA_PUSH_UIN: String = "m3tim_push_uin"
+
     private val _requests = MutableStateFlow<String?>(null)
     val requests: StateFlow<String?> = _requests.asStateFlow()
 

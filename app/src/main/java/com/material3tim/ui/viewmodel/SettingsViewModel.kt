@@ -48,6 +48,7 @@ class SettingsViewModel(
                     enableNavigationBadge = repo.enableNavigationBadge,
                     enableDoubleTapPlusOne = repo.enableDoubleTapPlusOne,
                     showChatTopBarAvatar = repo.showChatTopBarAvatar,
+                    quickReplyTexts = repo.quickReplyTexts,
                     showTopAppBar = repo.showTopAppBar,
                     topAppBarStyle = repo.topAppBarStyle,
                     showNavigationBar = repo.showNavigationBar,
@@ -68,6 +69,79 @@ class SettingsViewModel(
     fun setDoubleTapPlusOne(enabled: Boolean) {
         repo.enableDoubleTapPlusOne = enabled
         _uiState.update { it.copy(enableDoubleTapPlusOne = enabled) }
+    }
+
+    fun setQuickReplyTexts(texts: String) {
+        repo.quickReplyTexts = texts
+        _uiState.update { it.copy(quickReplyTexts = texts) }
+    }
+
+    /** 从表情面板添加一个快捷回复 token（[描述]）；serverId 用于快捷发送超级表情。 */
+    /** 合并保存常用语 + 表情 serverId（设置页快捷回复对话框一次提交）。 */
+    fun saveQuickReply(texts: String, faceIds: Map<String, Int>) {
+        val clean = texts.trim()
+        repo.quickReplyTexts = clean
+        _uiState.update { it.copy(quickReplyTexts = clean) }
+        android.util.Log.i(
+            "Material3Tim",
+            "settings: saveQuickReply texts=${clean.take(80)} faces=${faceIds.size}",
+        )
+        // 保存后立刻重建通知里的快捷回复 choice，不用等新消息。
+        runCatching { com.material3tim.xposed.TimBridge.repostActiveNotifications(force = true) }
+        if (faceIds.isNotEmpty()) {
+            runCatching {
+                val prefs = com.material3tim.appContext()
+                    .getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                val raw = prefs.getString("quick_reply_face_ids", null).orEmpty()
+                val map = raw.split('\n').mapNotNull { line ->
+                    val i = line.lastIndexOf('=')
+                    if (i <= 0) null else line.substring(0, i) to (line.substring(i + 1).toIntOrNull() ?: 0)
+                }.toMap().toMutableMap()
+                faceIds.forEach { (name, id) ->
+                    if (id > 0) map[name] = id
+                }
+                prefs.edit().putString(
+                    "quick_reply_face_ids",
+                    map.entries.toList().takeLast(200)
+                        .joinToString("\n") { "${it.key}=${it.value}" },
+                ).apply()
+            }
+        }
+    }
+
+    fun addQuickReplyToken(token: String, serverId: Int = 0) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        val current = repo.quickReplyTexts
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toMutableList()
+        if (clean !in current) {
+            current.add(clean)
+            while (current.size > 8) current.removeAt(0)
+            val joined = current.joinToString("\n")
+            repo.quickReplyTexts = joined
+            _uiState.update { it.copy(quickReplyTexts = joined) }
+        }
+        if (serverId > 0) {
+            runCatching {
+                val prefs = com.material3tim.appContext()
+                    .getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                val raw = prefs.getString("quick_reply_face_ids", null).orEmpty()
+                val map = raw.split('\n').mapNotNull { line ->
+                    val i = line.lastIndexOf('=')
+                    if (i <= 0) null else line.substring(0, i) to (line.substring(i + 1).toIntOrNull() ?: 0)
+                }.toMap().toMutableMap()
+                val name = clean.removePrefix("[").removeSuffix("]").trim()
+                map[name] = serverId
+                prefs.edit().putString(
+                    "quick_reply_face_ids",
+                    map.entries.toList().takeLast(200)
+                        .joinToString("\n") { "${it.key}=${it.value}" },
+                ).apply()
+            }
+        }
     }
 
     fun setUiMode(mode: String) {

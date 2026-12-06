@@ -26,6 +26,13 @@ fun SettingPager(navigator: Navigator) {
         onOpenAbout = { navigator.push(Route.About) },
         onSetDoubleTapPlusOne = { enabled -> viewModel.setDoubleTapPlusOne(enabled) },
         onSetShowChatTopBarAvatar = { enabled -> viewModel.setShowChatTopBarAvatar(enabled) },
+        onSetQuickReplyTexts = { texts -> viewModel.setQuickReplyTexts(texts) },
+        onAddQuickReplyToken = { token, serverId ->
+            viewModel.addQuickReplyToken(token, serverId)
+        },
+        onSaveQuickReply = { texts, faceIds ->
+            viewModel.saveQuickReply(texts, faceIds)
+        },
     )
 
     when (LocalUiMode.current) {

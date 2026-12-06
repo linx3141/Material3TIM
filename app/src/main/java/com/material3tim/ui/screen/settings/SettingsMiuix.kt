@@ -7,36 +7,51 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.rememberLazyListState
+import com.material3tim.ui.component.QqFaceVisualTransformation
+import com.material3tim.ui.component.miuix.glass.GlassInputDialog
 import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarGlassButton
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -44,7 +59,13 @@ import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.screen.chat.EmojiGridMiuix
+import com.material3tim.ui.screen.chat.rememberEmojiPanelData
 import com.material3tim.ui.theme.LocalEnableBlur
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.basic.TextField
+import androidx.compose.runtime.mutableStateMapOf
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -73,6 +94,17 @@ fun SettingPagerMiuix(
     val navigator = LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
+    var showQuickReply by remember { mutableStateOf(false) }
+    val emojiData = rememberEmojiPanelData()
+    var draft by remember(showQuickReply) { mutableStateOf(uiState.quickReplyTexts) }
+    val pickedFaceIds = remember(showQuickReply) { mutableStateMapOf<String, Int>() }
+    fun appendToken(token: String) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        if (draft.split('\n').none { it.trim() == clean }) {
+            draft = (draft.trimEnd() + "\n" + clean).trimStart('\n')
+        }
+    }
     val enableBlur = LocalEnableBlur.current
     // Phase 2a：页面级 Glass 采样 backdrop；关闭模糊/设备不支持时为 null → 玻璃控件自动纯色回退。
     val backdrop = rememberPageBackdrop(enableBlur)
@@ -196,6 +228,25 @@ fun SettingPagerMiuix(
                                 onCheckedChange = actions.onSetShowChatTopBarAvatar,
                             )
                         },
+                        CardItem("quickReply") {
+                            ArrowPreference(
+                                title = "快捷回复",
+                                summary = uiState.quickReplyTexts
+                                    .split('\n')
+                                    .filter { it.isNotBlank() }
+                                    .joinToString("、")
+                                    .ifBlank { "未设置" },
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Chat,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                onClick = { showQuickReply = true },
+                            )
+                        },
                         CardItem("about") {
                             ArrowPreference(
                                 title = stringResource(id = R.string.about),
@@ -230,6 +281,103 @@ fun SettingPagerMiuix(
                 }
             }
         }
+    }
+
+    GlassDialog(
+        show = showQuickReply,
+        onDismissRequest = { showQuickReply = false },
+        backdrop = LocalPageBackdrop.current,
+        title = "快捷回复（每行一条）",
+    ) {
+        TextField(
+            value = draft,
+            onValueChange = { draft = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = false,
+            maxLines = 5,
+            visualTransformation = QqFaceVisualTransformation,
+        )
+        val faceTokens = Regex("""\[([^\[\]]{1,12})\]""")
+            .findAll(draft)
+            .map { it.groupValues[1].trim().removePrefix("/") }
+            .distinct()
+            .toList()
+        val facePreviews = faceTokens.take(6).mapNotNull { name ->
+            val superPath = emojiData.superEmojis
+                .firstOrNull { it.desc.trim().removePrefix("/") == name }
+                ?.imagePath
+            val facePath = emojiData.systemFaces
+                .firstOrNull { it.desc.trim().removePrefix("/") == name }
+                ?.imagePath
+            (superPath ?: facePath)?.let { name to it }
+        }
+        if (facePreviews.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(facePreviews) { (name, path) ->
+                    val bitmap = remember(path) {
+                        android.graphics.BitmapFactory.decodeFile(path)
+                    }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = name,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassDialogButton(
+                onClick = { showQuickReply = false },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("取消", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.button)
+            }
+            GlassDialogButton(
+                onClick = {
+                    actions.onSaveQuickReply(draft.trim(), pickedFaceIds.toMap())
+                    showQuickReply = false
+                },
+                modifier = Modifier.weight(1f),
+                role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+            ) {
+                Text("保存", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.button)
+            }
+        }
+        Text(
+            text = "点击表情加入快捷回复",
+            fontSize = 13.sp,
+            color = colorScheme.onSurfaceVariantSummary,
+        )
+        EmojiGridMiuix(
+            onEmojiClick = { token -> appendToken(token) },
+            superEmojis = emojiData.superEmojis,
+            onSuperEmojiClick = { item ->
+                val name = item.desc.trim()
+                    .removePrefix("/")
+                    .removePrefix("[")
+                    .removeSuffix("]")
+                    .ifBlank { "表情${item.serverId}" }
+                appendToken("[$name]")
+                pickedFaceIds[name] = item.serverId
+            },
+            systemFaces = emojiData.systemFaces,
+            onSystemFaceClick = { item ->
+                val name = item.desc.trim()
+                    .removePrefix("/")
+                    .removePrefix("[")
+                    .removeSuffix("]")
+                    .ifBlank { "表情${item.serverId}" }
+                appendToken("[$name]")
+                pickedFaceIds[name] = item.serverId
+            },
+            modifier = Modifier.height(180.dp),
+        )
     }
 }
 

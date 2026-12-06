@@ -472,7 +472,7 @@ private fun EmojiTabRowMaterial(
 }
 
 @Composable
-private fun EmojiGridMaterial(
+internal fun EmojiGridMaterial(
     onEmojiClick: (String) -> Unit,
     superEmojis: List<SuperEmojiItem> = emptyList(),
     onSuperEmojiClick: (SuperEmojiItem) -> Unit = {},
@@ -1411,7 +1411,7 @@ private fun StickerTabMiuix(
 }
 
 @Composable
-private fun EmojiGridMiuix(
+internal fun EmojiGridMiuix(
     onEmojiClick: (String) -> Unit,
     superEmojis: List<SuperEmojiItem> = emptyList(),
     onSuperEmojiClick: (SuperEmojiItem) -> Unit = {},

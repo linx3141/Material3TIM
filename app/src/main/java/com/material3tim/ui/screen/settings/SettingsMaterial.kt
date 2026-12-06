@@ -1,11 +1,18 @@
 package com.material3tim.ui.screen.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -16,22 +23,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.ui.UiMode
+import com.material3tim.ui.component.QqFaceVisualTransformation
+import com.material3tim.ui.component.material.ExpressiveInputDialog
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.SegmentedColumn
 import com.material3tim.ui.component.material.SegmentedDropdownItem
@@ -40,6 +59,8 @@ import com.material3tim.ui.component.material.SegmentedSwitchItem
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.screen.chat.EmojiGridMaterial
+import com.material3tim.ui.screen.chat.rememberEmojiPanelData
 
 /**
  * 设置页（Material 3 Expressive 风格）。
@@ -52,6 +73,8 @@ fun SettingPagerMaterial(
 ) {
     val navigator = LocalNavigator.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    var showQuickReply by remember { mutableStateOf(false) }
+    val emojiData = rememberEmojiPanelData()
 
     ExpressiveScaffold(
         topBar = {
@@ -133,6 +156,33 @@ fun SettingPagerMaterial(
                     },
                     {
                         SegmentedListItem(
+                            onClick = { showQuickReply = true },
+                            headlineContent = { Text("快捷回复") },
+                            supportingContent = {
+                                Text(
+                                    uiState.quickReplyTexts
+                                        .split('\n')
+                                        .filter { it.isNotBlank() }
+                                        .joinToString("、")
+                                        .ifBlank { "未设置" },
+                                )
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Filled.Chat,
+                                    contentDescription = null,
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
                             onClick = actions.onOpenAbout,
                             headlineContent = { Text(stringResource(id = R.string.about)) },
                             leadingContent = {
@@ -163,5 +213,112 @@ fun SettingPagerMaterial(
                 )
             )
         }
+    }
+
+    var draft by remember(showQuickReply) { mutableStateOf(uiState.quickReplyTexts) }
+    val pickedFaceIds = remember(showQuickReply) { mutableStateMapOf<String, Int>() }
+    fun appendToken(token: String) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        val exists = draft.split('\n').any { it.trim() == clean }
+        if (!exists) {
+            draft = (draft.trimEnd() + "\n" + clean).trimStart('\n')
+        }
+    }
+    com.material3tim.ui.component.material.ExpressiveAlertDialog(
+        show = showQuickReply,
+        onDismissRequest = { showQuickReply = false },
+    ) {
+        Text(
+            text = "快捷回复（每行一条）",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            maxLines = 5,
+            visualTransformation = QqFaceVisualTransformation,
+            placeholder = { Text("输入常用语，每行一条") },
+        )
+        val faceTokens = Regex("""\[([^\[\]]{1,12})\]""")
+            .findAll(draft)
+            .map { it.groupValues[1].trim().removePrefix("/") }
+            .distinct()
+            .toList()
+        val facePreviews = faceTokens.take(6).mapNotNull { name ->
+            val superPath = emojiData.superEmojis
+                .firstOrNull { it.desc.trim().removePrefix("/") == name }
+                ?.imagePath
+            val facePath = emojiData.systemFaces
+                .firstOrNull { it.desc.trim().removePrefix("/") == name }
+                ?.imagePath
+            (superPath ?: facePath)?.let { name to it }
+        }
+        if (facePreviews.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(facePreviews) { (name, path) ->
+                    val bitmap = remember(path) {
+                        android.graphics.BitmapFactory.decodeFile(path)
+                    }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = name,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = { showQuickReply = false }) {
+                Text("取消")
+            }
+            TextButton(
+                onClick = {
+                    actions.onSaveQuickReply(draft.trim(), pickedFaceIds.toMap())
+                    showQuickReply = false
+                },
+            ) {
+                Text("保存")
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "点击表情加入快捷回复",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        EmojiGridMaterial(
+            onEmojiClick = { token -> appendToken(token) },
+            superEmojis = emojiData.superEmojis,
+            onSuperEmojiClick = { item ->
+                val name = item.desc.trim()
+                    .removePrefix("/")
+                    .removePrefix("[")
+                    .removeSuffix("]")
+                    .ifBlank { "表情${item.serverId}" }
+                appendToken("[$name]")
+                pickedFaceIds[name] = item.serverId
+            },
+            systemFaces = emojiData.systemFaces,
+            onSystemFaceClick = { item ->
+                val name = item.desc.trim()
+                    .removePrefix("/")
+                    .removePrefix("[")
+                    .removeSuffix("]")
+                    .ifBlank { "表情${item.serverId}" }
+                appendToken("[$name]")
+                pickedFaceIds[name] = item.serverId
+            },
+            modifier = Modifier.height(180.dp),
+        )
     }
 }

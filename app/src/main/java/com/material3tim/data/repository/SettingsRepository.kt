@@ -23,9 +23,11 @@ interface SettingsRepository {
     var enableLauncherFloatingToolbar: Boolean
     var enableNavigationBadge: Boolean
     /** 双击加一：聊天里每条气泡右侧显示 +1，双击气泡复读（与长按菜单 +1 相同）。 */
+    var enableDoubleTapPlusOne: Boolean
     /** 聊天页顶栏在聊天名称左侧显示圆形头像。 */
     var showChatTopBarAvatar: Boolean
-    var enableDoubleTapPlusOne: Boolean
+    /** 通知快捷回复的常用语（换行分隔）。 */
+    var quickReplyTexts: String
     /** 是否显示顶部栏（Miuix 页面）。 */
     var showTopAppBar: Boolean
     /** 顶部栏风格：0=Original（普通 TopAppBar），1=Glass（GlassTopAppBar）。 */
