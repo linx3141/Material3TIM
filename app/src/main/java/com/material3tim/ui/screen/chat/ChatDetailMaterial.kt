@@ -36,6 +36,7 @@ import androidx.compose.foundation.Image
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -94,6 +95,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
@@ -110,7 +112,9 @@ import androidx.compose.material.icons.filled.Redeem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Badge
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -163,6 +167,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.ui.navigation3.LocalNavigator
@@ -180,6 +185,8 @@ import com.material3tim.data.source.AtTarget
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPartKind
 import com.material3tim.ui.component.ChatAvatar
+import com.material3tim.ui.component.material.trackPressPosition
+import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.SuperEmojiAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
@@ -200,6 +207,12 @@ import com.material3tim.ui.component.material.expressiveTopAppBarColors
  * + 输入栏（表情面板在输入栏上方、附件面板在输入栏下方，二者互斥）
  * + 输入法 / 导航栏 insets 由外层 Column 统一处理。
  */
+/** 多选转发方式：逐条转发 / 合并转发。 */
+private val ForwardModeOptions: List<Pair<Int, Boolean>> = listOf(
+    com.material3tim.R.string.forward_mode_one_by_one to false,
+    com.material3tim.R.string.forward_mode_merged to true,
+)
+
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 @Suppress("UNUSED_PARAMETER")
@@ -233,13 +246,21 @@ internal fun ChatDetailMaterial(
     onToggleSelectMessage: (ChatMessage) -> Unit = {},
     onEnterSelection: (ChatMessage) -> Unit = {},
     onExitSelection: () -> Unit = {},
-    onForwardSelected: () -> Unit = {},
+    onForwardSelected: (merged: Boolean) -> Unit = {},
     onForwardMessage: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
     plusOneMessageIds: Set<Long> = emptySet(),
+    /** 发送超时/失败的乐观消息 id：在气泡 +1 按钮位置显示感叹号。 */
+    failedMessageIds: Set<String> = emptySet(),
+    /** 点击发送失败感叹号：请求重新发送。 */
+    onRetryFailedMessage: (ChatMessage) -> Unit = {},
     showPlusOne: Boolean = false,
     jumpTarget: ChatMessage? = null,
     onJumpConsumed: () -> Unit = {},
+    /** 跳转旧消息后与最新一页之间存在未加载历史时，向下滚动触发补齐。 */
+    newerGapActive: Boolean = false,
+    newerGapBoundary: Int = -1,
+    onRequestNewerMessages: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     isLoadingOlder: Boolean = false,
     hasMoreOlder: Boolean = true,
@@ -268,6 +289,15 @@ internal fun ChatDetailMaterial(
             chatNavigator.current() is Route.ChatDetail
         }
     }
+    // 新消息自动到底部：共享状态机（M3E/Miuix 共用），动画曲线由各自 UI 传入。
+    val backToBottomSpring = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val autoFollow = rememberChatAutoFollow(
+        chatId = chat.id,
+        listState = listState,
+        messages = messages,
+        isChatPageTop = isChatPageTop,
+        followSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+    )
     // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片。
     val selfGroupName = remember(atMembers) {
         atMembers.firstOrNull { it.isMe }?.name?.takeIf { it.isNotBlank() }
@@ -275,9 +305,18 @@ internal fun ChatDetailMaterial(
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     var composerBarHeightPx by remember { mutableIntStateOf(0) }
-    var canScrollForward by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.canScrollForward }.collect { canScrollForward = it }
+    // 引用条高度：显示时浮动按钮整体上移，避免挡住引用内容。
+    var replyBarHeightPx by remember { mutableIntStateOf(0) }
+    // 表情/附件面板高度：面板像键盘一样把整块内容（聊天记录 + 输入栏）向上顶，而不是压缩列表高度。
+    var panelHeightPx by remember { mutableIntStateOf(0) }
+    // 通过「引用」跳转到原消息 B 后，「回到最底部」按钮先返回跳转起点 A。
+    var replyJumpReturnMessageId by remember(chat.id) { mutableStateOf<String?>(null) }
+    // 上报滚动状态给 ChatDetailScreen：滚动中到达的实时刷新会延后到停止后再整页替换。
+    val chatScrollSignal = LocalChatListScrollState.current
+    LaunchedEffect(listState, chatScrollSignal) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            chatScrollSignal?.isScrolling = scrolling
+        }
     }
     // 右上角「向上箭头」跳转：把未读 @我 消息与最近会话 msgBox 事件消息
     // （有新文件 / 有人回复我 / 群公告 / 红包等，来自 chat.previewEventSeqs）合并，
@@ -312,9 +351,8 @@ internal fun ChatDetailMaterial(
 
     // 非 reverseLayout 列表的滚动锚定：进入时到底部、有新消息且原本在底部时跟随；
     // 加载更早消息时的视口保持由下面的 pendingOlderAnchor 逻辑处理。
-    var scrollAnchor by remember(chat.id) {
-        mutableStateOf(ChatScrollAnchor(count = -1, lastId = null, atBottom = true))
-    }
+    // 新消息自动跟随：用递增 trigger 而不是 boolean 作为 LaunchedEffect key。
+    // 注意：不能在 effect 内部立刻把 key 写回 false，否则会取消当前协程，动画永远不执行。
     val latestMessagesForRefresh = androidx.compose.runtime.rememberUpdatedState(messages)
     val latestLoadingForRefresh = androidx.compose.runtime.rememberUpdatedState(isLoadingOlder)
 
@@ -397,39 +435,6 @@ internal fun ChatDetailMaterial(
         }
         olderCorrectionTarget = null
     }
-    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
-        if (messages.isEmpty()) return@LaunchedEffect
-        val prev = scrollAnchor
-        val newLastId = messages.lastOrNull()?.id
-        // 实时是否在底部（用户翻看历史时为 false）：不要用上一次消息事件时的旧 atBottom，
-        // 否则「停在历史记录里 → 来新消息」会被误判为在底部而强行拉到底。
-        val atBottomNow = !canScrollForward
-        when {
-            // 首次定位已在布局前由 requestScrollToItem 完成；这里仅作异常兜底。
-            // 锚点 chatId 匹配时按锚点定位（查看器返回/组合重建）；
-            // 否则（首次进入 / 串会话的旧锚点）滚到底部显示最新消息。
-            // 首次定位 / 恢复已由上面的 SideEffect + 第二帧校正完成；
-            // 这里不再重复滚动，避免多个恢复逻辑互相覆盖造成「返回后不断上移」。
-            prev.count < 0 -> Unit
-            newLastId != prev.lastId -> {
-                val lastIsMe = messages.lastOrNull()?.isMe == true
-                // 自己刚发的消息：无论当前在哪个位置都滚到底部；
-                // 别人新消息：只有当前确实在底部时才跟随，翻看历史时不打断阅读。
-                // 聊天页不在顶层（正在看聊天记录/图片等）时不要偷偷滚到底部，
-                // 否则返回时用户会看到位置被改掉。
-                if (isChatPageTop) {
-                    if (lastIsMe || atBottomNow) {
-                        listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                    }
-                }
-            }
-        }
-        scrollAnchor = ChatScrollAnchor(
-            count = messages.size,
-            lastId = newLastId,
-            atBottom = atBottomNow,
-        )
-    }
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -457,6 +462,17 @@ internal fun ChatDetailMaterial(
             listState.animateScrollToItem(index)
             onJumpConsumed()
         }
+    }
+
+    // 跳转到旧消息后，滚动到「已加载历史」末尾附近时向后补页，避免直接跳到最新几条聊天记录。
+    LaunchedEffect(listState, newerGapActive, newerGapBoundary, groupedMessages.size) {
+        if (!newerGapActive || newerGapBoundary <= 0) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastIndex ->
+                if (lastIndex >= newerGapBoundary - 3) {
+                    onRequestNewerMessages()
+                }
+            }
     }
 
 
@@ -583,10 +599,41 @@ internal fun ChatDetailMaterial(
                         }
                     },
                     actions = {
-                        TextButton(
-                            onClick = onForwardSelected,
-                            enabled = selectedMessageIds.isNotEmpty(),
-                        ) { Text("转发") }
+                        var forwardMenuExpanded by remember { mutableStateOf(false) }
+                        var forwardMenuAnchor by remember {
+                            mutableStateOf(androidx.compose.ui.unit.IntOffset.Zero)
+                        }
+                        Box(
+                            modifier = Modifier.trackPressPosition { offset ->
+                                forwardMenuAnchor = offset.round()
+                            },
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    if (selectedMessageIds.isNotEmpty()) {
+                                        forwardMenuExpanded = true
+                                    }
+                                },
+                                enabled = selectedMessageIds.isNotEmpty(),
+                            ) { Text("转发") }
+                            if (forwardMenuExpanded) {
+                                OffsetAnchoredExpressiveMenu(
+                                    expanded = true,
+                                    onDismissRequest = { forwardMenuExpanded = false },
+                                    anchorOffset = forwardMenuAnchor,
+                                ) {
+                                    ForwardModeOptions.forEach { (labelRes, merged) ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(labelRes)) },
+                                            onClick = {
+                                                forwardMenuExpanded = false
+                                                onForwardSelected(merged)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     },
                     colors = expressiveTopAppBarColors(),
                 )
@@ -653,8 +700,11 @@ internal fun ChatDetailMaterial(
                 // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
                 .padding(bottom = navigationBarBottom)
                 .offset {
-                    val shift = keyboardHeightState.value - navigationBarBottom
-                    if (shift > 0.dp) IntOffset(0, -shift.roundToPx()) else IntOffset.Zero
+                    val keyboardShiftPx = (keyboardHeightState.value - navigationBarBottom)
+                        .roundToPx().coerceAtLeast(0)
+                    // 面板打开时精确上移面板高度，聊天记录/输入栏像键盘弹出一样整体平移。
+                    val shiftPx = maxOf(keyboardShiftPx, panelHeightPx)
+                    if (shiftPx > 0) IntOffset(0, -shiftPx) else IntOffset.Zero
                 },
         ) {
             // 下拉加载更早消息：M3E 的 PullToRefreshBox（与消息列表页同一套加载动画）。
@@ -701,9 +751,14 @@ internal fun ChatDetailMaterial(
                         ) {
                             ChatMessageItemMaterial(
                                 item = item,
-                                onReplyQuoteClick = onReplyQuoteClick,
+                                onReplyQuoteClick = { source ->
+                                    replyJumpReturnMessageId = source.id
+                                    onReplyQuoteClick(source)
+                                },
                                 plusOneMessageIds = plusOneMessageIds,
                                 showPlusOne = showPlusOne,
+                                failedMessageIds = failedMessageIds,
+                                onRetryFailedMessage = onRetryFailedMessage,
                                 onPlusOne = onPlusOne,
                                 onFileClick = onFileClick,
                                 downloadingFileMsgId = downloadingFileMsgId,
@@ -720,8 +775,14 @@ internal fun ChatDetailMaterial(
                     }
                 }
             }
+            Box(
+    modifier = Modifier
+        .fillMaxWidth()
+        .onSizeChanged { replyBarHeightPx = it.height },
+) {
             AnimatedReplyBar(target = replyTarget) { target ->
                 ReplyComposerBarMaterial(target = target, onClear = onClearReply)
+            }
             }
         Column(
             modifier = Modifier
@@ -739,49 +800,66 @@ internal fun ChatDetailMaterial(
                 inputFocusRequester = chatInputFocusRequester,
                 onStartVoiceRecord = onStartVoiceRecord,
             )
-            // 表情面板：与参考图一致，位于输入栏下方（占据键盘位）。
-            AnimatedVisibility(
-                visible = composer.panel == ChatPanel.Emoji,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-            ) {
-                ChatEmojiPanelMaterial(
-                    composer = composer,
-                    onSendCustomEmoji = onSendCustomEmoji,
-                    onSendStickerPackEmoji = onSendStickerPackEmoji,
-                    // 与点击 Unicode emoji 一致：把表情作为 `[描述]` 文本插入输入框，
-                    // 发送时由 bridge 解析成 FaceElement（不直接发出）。
-                    onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
-                    onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                )
             }
-            // 附件面板：输入栏下方的就地展开面板，把消息列表向上顶。
-            AnimatedVisibility(
-                visible = composer.panel == ChatPanel.Attach,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+        }
+        // 表情/附件面板共用一个贴底容器：切换面板时只替换内容，避免两个 AnimatedVisibility
+        // 同时进出造成高度测量竞争（输入栏/面板闪烁、跳动）。
+        AnimatedVisibility(
+            visible = composer.panel != ChatPanel.None,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = navigationBarBottom)
+                .onSizeChanged { panelHeightPx = it.height },
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+        ) {
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
             ) {
-                ChatAttachPanelMaterial(
-                    hintVisible = composer.attachHintVisible,
-                    onDismissHint = composer::dismissAttachHint,
-                    onAction = { action ->
-                        composer.closePanels()
-                        onAttachAction(action)
-                    },
-                    onCameraAction = { isVideo ->
-                        composer.closePanels()
-                        onCameraAction(isVideo)
-                    },
-                )
-            }
+                when (composer.panel) {
+                    ChatPanel.Emoji -> ChatEmojiPanelMaterial(
+                        composer = composer,
+                        onSendCustomEmoji = onSendCustomEmoji,
+                        onSendStickerPackEmoji = onSendStickerPackEmoji,
+                        onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
+                        onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
+                    )
+                    ChatPanel.Attach -> ChatAttachPanelMaterial(
+                        hintVisible = composer.attachHintVisible,
+                        onDismissHint = composer::dismissAttachHint,
+                        onAction = { action ->
+                            composer.closePanels()
+                            onAttachAction(action)
+                        },
+                        onCameraAction = { isVideo ->
+                            composer.closePanels()
+                            onCameraAction(isVideo)
+                        },
+                    )
+                    ChatPanel.None -> Unit
+                }
             }
         }
         // 右下角浮动按钮层：底部距离 = 输入栏高度 + margin（与右侧 margin 相同）。
+        val navBottomForPanel = WindowInsets.navigationBars.asPaddingValues()
+            .calculateBottomPadding()
+        val panelBottomInset = with(LocalDensity.current) {
+            panelHeightPx.toDp()
+        } + navBottomForPanel
+        val effectiveBottomInset = androidx.compose.runtime.derivedStateOf {
+            maxOf(keyboardHeightState.value, panelBottomInset)
+        }
         ChatFloatingActionsMaterial(
-            bottomButtonVisible = canScrollForward,
+            // 只按状态抑制：不要用 System.currentTimeMillis() 在组合里做判断，
+            // 否则“最近自己消息”窗口过去后没有状态变化触发重组，按钮会一直不出现。
+            bottomButtonVisible = autoFollow.bottomButtonVisible,
             jumpVisible = hasJumpTargets,
-            bottomOffsetPx = composerBarHeightPx,
-            keyboardBottomInset = keyboardHeightState,
+            newMessageCount = autoFollow.newMessagesBelowCount,
+            bottomOffsetPx = composerBarHeightPx + replyBarHeightPx,
+            keyboardBottomInset = effectiveBottomInset,
             onJumpEvent = {
                 // 从最新一条（@我 或 msgBox 事件）开始，逐条向更早遍历。
                 val target = jumpTargets.getOrNull(jumpTargets.lastIndex - jumpCursor)
@@ -792,8 +870,23 @@ internal fun ChatDetailMaterial(
             },
             onBackToBottom = {
                 fabScope.launch {
-                    val target = groupedMessages.lastIndex.coerceAtLeast(0)
-                    listState.animateScrollToItem(target, Int.MAX_VALUE)
+                    val returnId = replyJumpReturnMessageId
+                    val returnIndex = if (returnId != null) {
+                        groupedMessages.indexOfFirst { it.message.id == returnId }
+                    } else {
+                        -1
+                    }
+                    replyJumpReturnMessageId = null
+                    if (returnIndex >= 0) {
+                        // 从引用跳转过来的 B：按钮先回到跳转起点 A（即发消息的引用上下文）。
+                        listState.animateScrollToItem(returnIndex)
+                    } else {
+                        // 统一走聊天页自己的到底动画：避免 animateScrollToItem 的预定位导致闪一下。
+                        listState.animateToBottomWithSpring(
+                            backToBottomSpring,
+                            groupedMessages.lastIndex,
+                        )
+                    }
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -846,6 +939,8 @@ internal fun ChatMessageItemMaterial(
     onReplyQuoteClick: (ChatMessage) -> Unit = {},
     plusOneMessageIds: Set<Long> = emptySet(),
     showPlusOne: Boolean = false,
+    failedMessageIds: Set<String> = emptySet(),
+    onRetryFailedMessage: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
@@ -876,6 +971,15 @@ internal fun ChatMessageItemMaterial(
                 onReplyQuoteClick = onReplyQuoteClick,
                 plusOne = message.chatRecordMsgId in plusOneMessageIds,
                 showPlusOne = showPlusOne,
+                failed = message.id in failedMessageIds ||
+                    message.sendState == com.material3tim.data.model.ChatSendState.FAILED,
+                onRetryFailed = if (message.id in failedMessageIds ||
+                    message.sendState == com.material3tim.data.model.ChatSendState.FAILED
+                ) {
+                    { onRetryFailedMessage(message) }
+                } else {
+                    null
+                },
                 onPlusOne = onPlusOne,
                 onFileClick = onFileClick,
                 downloadingFileMsgId = downloadingFileMsgId,
@@ -899,6 +1003,8 @@ private fun MessageRowMaterial(
     onReplyQuoteClick: (ChatMessage) -> Unit = {},
     plusOne: Boolean = false,
     showPlusOne: Boolean = false,
+    failed: Boolean = false,
+    onRetryFailed: (() -> Unit)? = null,
     onPlusOne: (ChatMessage) -> Unit = {},
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
@@ -1007,18 +1113,23 @@ private fun MessageRowMaterial(
                     }
                 }
             }
-            if (showPlusOne && !selectionActive) {
-                // 自己的气泡 +1 在左，对方气泡 +1 在右；圆钮与气泡中心线对齐（不含时间/已读行）。
+            if (isMe && (failed || (showPlusOne && !selectionActive))) {
+                // 自己的气泡 +1 在左；发送失败时同位置显示红色感叹号替代 +1。
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isMe) {
+                    if (failed) {
+                        SendFailedBadgeMaterial(onClick = onRetryFailed)
+                    } else {
                         PlusOneCircleMaterial(plusOne = plusOne, onClick = { onPlusOne(message) })
-                        Spacer(Modifier.width(8.dp))
                     }
+                    Spacer(Modifier.width(8.dp))
                     Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContent() }
-                    if (!isMe) {
-                        Spacer(Modifier.width(8.dp))
-                        PlusOneCircleMaterial(plusOne = plusOne, onClick = { onPlusOne(message) })
-                    }
+                }
+            } else if (!isMe && showPlusOne && !selectionActive) {
+                // 对方气泡 +1 在右。
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContent() }
+                    Spacer(Modifier.width(8.dp))
+                    PlusOneCircleMaterial(plusOne = plusOne, onClick = { onPlusOne(message) })
                 }
             } else {
                 Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContent() }
@@ -1043,6 +1154,26 @@ private fun MessageRowMaterial(
                 group = group,
                 trailing = true,
                 onAvatarClick = onAvatarClick,
+            )
+        }
+    }
+}
+
+/** 发送失败徽标：位置与自己的 +1 圆钮一致（气泡左侧）。 */
+@Composable
+private fun SendFailedBadgeMaterial(onClick: (() -> Unit)? = null) {
+    Surface(
+        onClick = { onClick?.invoke() },
+        modifier = Modifier.size(26.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.PriorityHigh,
+                contentDescription = stringResource(R.string.chat_send_failed),
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -1118,11 +1249,18 @@ private fun ChatAvatarSlotMaterial(
                 size = 36.dp,
             )
         } else {
+            // 自己的消息：bridge 解析出的 senderAvatarPath 偶尔为空（发送瞬间/头像服务未就绪），
+            // 用 LiveProfile 的真实头像兜底，避免闪「我」首字占位。
+            val selfAvatarFallback = if (message.isMe && message.senderAvatarPath.isNullOrBlank()) {
+                com.material3tim.data.repository.LiveProfile.peek()?.avatarPath
+            } else {
+                null
+            }
             ChatAvatar(
                 name = message.senderName,
                 seed = message.senderSeed,
                 size = 36.dp,
-                avatarPath = message.senderAvatarPath,
+                avatarPath = message.senderAvatarPath ?: selfAvatarFallback,
                 modifier = avatarModifier,
             )
         }
@@ -1295,6 +1433,7 @@ private fun InlinePartsBubbleMaterial(
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
+                            maxDimension = 256,
                         )
                     }
                 }
@@ -1445,6 +1584,8 @@ private fun MultiPartBubbleMaterial(
                                             ContentScale.Crop
                                         },
                                         modifier = Modifier.fillMaxSize(),
+                                        // 气泡内图片最大 200dp 宽：按显示尺寸解码，避免 960px 大图占用 GPU 纹理。
+                                        maxDimension = if (emojiPart) 256 else 512,
                                     )
                                 } else {
                                     Icon(
@@ -1527,6 +1668,7 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
                 contentDescription = stringResource(R.string.chat_image_message),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                maxDimension = 512,
             )
         } else {
             Icon(
@@ -1589,6 +1731,7 @@ private fun EmojiImageBubbleMaterial(message: ChatMessage) {
                 contentDescription = stringResource(R.string.chat_image_message),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
+                maxDimension = 256,
             )
         } else {
             Text(
@@ -2728,22 +2871,22 @@ private fun ChatPreviewSkeletonMaterial(isMe: Boolean) {
 private fun ChatFloatingActionsMaterial(
     bottomButtonVisible: Boolean,
     jumpVisible: Boolean,
+    newMessageCount: Int,
     bottomOffsetPx: Int,
     keyboardBottomInset: State<Dp>,
     onJumpEvent: () -> Unit,
     onBackToBottom: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val margin = 16.dp
+    // 到屏幕右边缘 / 输入栏上边缘使用同一间距。
+    val margin = 20.dp
     val fabSize = 40.dp
     val gap = 16.dp
     val density = LocalDensity.current
     val marginPx = with(density) { margin.roundToPx() }
     val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 回到底部按钮出现时，向上箭头平滑上移一个「FAB + 间距」，而不是整列布局瞬移。
     val jumpOffset by animateDpAsState(
         targetValue = if (bottomButtonVisible) -(fabSize + gap) else 0.dp,
-        // M3E 的空间弹性曲线（与左滑引用气泡同一套 MotionScheme）。
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>(),
         label = "jumpFabOffset",
     )
@@ -2751,12 +2894,9 @@ private fun ChatFloatingActionsMaterial(
         modifier = modifier
             .padding(end = margin)
             .offset {
-                // 底部 inset 取「导航栏高度 / 键盘高度」的较大值，保证按钮到输入框上边缘
-                // 与到屏幕右侧的间距一致（16dp）。
                 val bottomInset = maxOf(keyboardBottomInset.value, navBottomDp)
                 IntOffset(0, -(bottomOffsetPx + bottomInset.roundToPx() + marginPx))
             }
-            // 固定预留两个 FAB 的高度：显隐只改变透明度/位置，不触发整列布局跳动。
             .size(width = fabSize, height = fabSize * 2 + gap),
         contentAlignment = Alignment.BottomEnd,
     ) {
@@ -2766,11 +2906,28 @@ private fun ChatFloatingActionsMaterial(
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.85f),
         ) {
-            SmallFloatingActionButton(onClick = onBackToBottom, shape = CircleShape) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.chat_back_to_bottom),
-                )
+            Box {
+                ChatFabMaterial(onClick = onBackToBottom) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.chat_back_to_bottom),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                if (newMessageCount > 0) {
+                    Badge(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp, y = (-4).dp),
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ) {
+                        Text(
+                            text = if (newMessageCount > 99) "99+" else newMessageCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
             }
         }
         AnimatedVisibility(
@@ -2781,12 +2938,29 @@ private fun ChatFloatingActionsMaterial(
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.85f),
         ) {
-            SmallFloatingActionButton(onClick = onJumpEvent, shape = CircleShape) {
+            ChatFabMaterial(onClick = onJumpEvent) {
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowUp,
                     contentDescription = stringResource(R.string.chat_jump_to_event),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
+    }
+}
+
+/** 聊天页浮动按钮：无阴影版本（阴影会被出现/消失动画的 layer 裁断，统一不用阴影）。 */
+@Composable
+private fun ChatFabMaterial(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(40.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
     }
 }

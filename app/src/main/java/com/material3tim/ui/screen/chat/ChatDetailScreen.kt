@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -174,6 +175,44 @@ private fun ChatInfoData.toTemporaryChatItem(chatId: String): ChatItem = ChatIte
 )
 
 /** 聊天详情页正文（会话已解析）。 */
+/**
+ * 乐观消息与真实消息合并（不替换 key）：
+ * - 已解析出真实 msgId 的本地消息：保留本地条目，从真实列表里删掉对应真实条目；
+ * - 未解析的本地消息：按「自己 + 内容相同 + 时间接近」匹配真实消息，把真实字段合进本地条目
+ *   （id 仍保留 local_xxx，LazyColumn key 稳定，不会闪/跳）。
+ */
+private fun reconcileOptimisticMessages(
+    real: List<ChatMessage>,
+    locals: List<ChatMessage>,
+): Pair<List<ChatMessage>, List<ChatMessage>> {
+    if (locals.isEmpty()) return real to locals
+    val remaining = real.toMutableList()
+    val updated = locals.map { local ->
+        if (local.chatRecordMsgId != 0L) {
+            remaining.removeAll { it.chatRecordMsgId == local.chatRecordMsgId }
+            local
+        } else {
+            val index = remaining.indexOfFirst { candidate ->
+                candidate.isMe &&
+                    kotlin.math.abs(candidate.timestampMs - local.timestampMs) < 120_000L &&
+                    (
+                        candidate.content == local.content ||
+                            (candidate.type == local.type &&
+                                (local.type == ChatMessageType.SUPER_EMOJI ||
+                                    local.type == ChatMessageType.SYS_FACE))
+                        )
+            }
+            if (index >= 0) {
+                val matched = remaining.removeAt(index)
+                matched.copy(id = local.id)
+            } else {
+                local
+            }
+        }
+    }
+    return remaining to updated
+}
+
 @Composable
 private fun ChatDetailContent(
     chat: ChatItem,
@@ -255,10 +294,50 @@ private fun ChatDetailContent(
         )
     }
     var localMessages by remember(chat.id) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    // 乐观消息发送状态：false/timeout 后在气泡旁显示感叹号（不替换回真实消息，保持 UI 稳定）。
+    var failedLocalMessageIds by remember(chat.id) { mutableStateOf<Set<String>>(emptySet()) }
+    /** 点击失败感叹号后待确认重发的消息。 */
+    var retryMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     var localSeq by remember(chat.id) { mutableIntStateOf(0) }
 
     // 「加载更早消息」：olderMessages 为已加载的历史（升序），与最新一页合并去重。
     var olderMessages by remember(chat.id) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    // 「跳转到旧消息」后，olderMessages 与最新一页之间可能存在一段未加载的中间历史：
+    // 用户向下滚动到已加载区域末尾时，按 seq 向后补页，避免直接跳到最近几条。
+    var hasNewerGap by remember(chat.id) { mutableStateOf(false) }
+    var newerCursorSeq by remember(chat.id) { mutableStateOf(0L) }
+    var loadingNewerPage by remember(chat.id) { mutableStateOf(false) }
+    // 聊天消息列表滚动状态：滚动中到达的实时刷新先挂起，停止后再整页替换，
+    // 避免滚动期间重建消息列表导致掉帧。
+    val chatListScrollState = remember { ChatListScrollState() }
+    val pendingLiveReload = remember(chat.id) { mutableStateOf(false) }
+    /** 乐观消息与真实消息合并：保留 local id 作为列表 key，只合并真实 msgId/时间等字段，避免 UI 闪烁。 */
+    fun applyReloadedMessages(real: List<ChatMessage>) {
+        val (filtered, updatedLocals) = reconcileOptimisticMessages(real, localMessages)
+        baseMessages = filtered
+        if (updatedLocals != localMessages) localMessages = updatedLocals
+        if (failedLocalMessageIds.isNotEmpty()) {
+            failedLocalMessageIds = failedLocalMessageIds.filterNot { id ->
+                updatedLocals.firstOrNull { it.id == id }
+                    ?.sendState == com.material3tim.data.model.ChatSendState.SENT
+            }.toSet()
+        }
+    }
+
+    suspend fun loadLatestMessagesPage() {
+        val latest = withContext(Dispatchers.IO) {
+            AppDataSources.messageSource?.loadMessages(chat.id)
+        }
+        if (latest != null && latest.isNotEmpty()) {
+            ChatMessagePreviewCache.save(chat.id, latest)
+            if (latest != baseMessages) {
+                applyReloadedMessages(latest)
+            }
+        }
+        withContext(Dispatchers.IO) {
+            AppDataSources.chatSettingSource?.setChatUnread(chat.id, false)
+        }
+    }
     // 「查找聊天记录」跳转要等首屏消息加载完再定位，否则会被首屏「滚到底部」覆盖。
     var initialMessagesLoaded by remember(chat.id) { mutableStateOf(false) }
     var isLoadingOlder by remember(chat.id) { mutableStateOf(false) }
@@ -266,6 +345,42 @@ private fun ChatDetailContent(
     val messages = remember(baseMessages, localMessages, olderMessages) {
         mergeHistoryMessages(olderMessages, baseMessages + localMessages)
     }
+
+    fun refreshNewerGap(older: List<ChatMessage>) {
+        val oldMaxSeq = older.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.maxOrNull() ?: 0L
+        val baseMinSeq = baseMessages.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
+        if (oldMaxSeq > 0L && baseMinSeq > 0L) {
+            newerCursorSeq = oldMaxSeq
+            hasNewerGap = oldMaxSeq < baseMinSeq
+        } else {
+            hasNewerGap = false
+        }
+    }
+
+    suspend fun loadNewerPage() {
+        if (!hasNewerGap || loadingNewerPage) return
+        loadingNewerPage = true
+        try {
+            val page = withContext(Dispatchers.IO) {
+                AppDataSources.messageSource?.loadNewerMessages(chat.id, newerCursorSeq, 60)
+            }.orEmpty()
+            if (page.isEmpty()) {
+                hasNewerGap = false
+                return
+            }
+            olderMessages = (olderMessages + page)
+                .distinctBy { it.chatRecordMsgId }
+                .sortedBy { it.timestampMs }
+            val pageMaxSeq = page.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.maxOrNull() ?: 0L
+            val baseMinSeq = baseMessages.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
+            newerCursorSeq = pageMaxSeq
+            // 页不满 60 或已经越过最新一页起点：中间历史补齐完成。
+            hasNewerGap = page.size >= 60 && pageMaxSeq > 0L && baseMinSeq > 0L && pageMaxSeq < baseMinSeq
+        } finally {
+            loadingNewerPage = false
+        }
+    }
+    val onRequestNewerMessages: () -> Unit = { scope.launch { loadNewerPage() } }
 
     // 静默加载一页更早历史（不经过下拉刷新 UI，不产生下拉动画）。
     suspend fun loadOlderPage(quiet: Boolean): Boolean {
@@ -356,6 +471,7 @@ private fun ChatDetailContent(
                 olderMessages = (olderMessages + chunk)
                     .distinctBy { it.chatRecordMsgId }
                     .sortedBy { it.timestampMs }
+                refreshNewerGap(olderMessages)
             }
             pendingJumpMessage = target
         } else {
@@ -389,11 +505,12 @@ private fun ChatDetailContent(
         val id = message.chatRecordMsgId
         if (id != 0L) selectedMessageIds = selectedMessageIds + id
     }
-    val onForwardSelected: () -> Unit = {
+    // merged=true：合并转发（一张聊天记录卡片）；false：逐条转发。
+    val onForwardSelected: (Boolean) -> Unit = { merged ->
         val ids = selectedMessageIds.toList()
         if (ids.isNotEmpty()) {
             onExitSelection()
-            navigator.push(Route.Forward(chat.id, ids))
+            navigator.push(Route.Forward(chat.id, ids, merged = merged))
         }
     }
 
@@ -552,7 +669,10 @@ private fun ChatDetailContent(
                 }
                 if (found) {
                     // 只有找到目标时才更新列表并跳转，避免找不到时把列表顶上去。
-                    if (allOlder.isNotEmpty()) olderMessages = allOlder
+                    if (allOlder.isNotEmpty()) {
+                        olderMessages = allOlder
+                        refreshNewerGap(allOlder)
+                    }
                     pendingJumpMessage = source
                 } else {
                     android.widget.Toast.makeText(
@@ -586,6 +706,7 @@ private fun ChatDetailContent(
             olderMessages = (olderMessages + chunks.flatten())
                 .distinctBy { it.chatRecordMsgId }
                 .sortedBy { it.timestampMs }
+            refreshNewerGap(olderMessages)
         }
     }
 
@@ -651,18 +772,22 @@ private fun ChatDetailContent(
             .filter { it.chatId == null || it.chatId == chat.id }
             .conflate()
             .collect {
-                val latest = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
+                // 滚动中不整页替换消息列表（会触发大量重组/掉帧）；停止滚动后补一次。
+                if (chatListScrollState.isScrolling) {
+                    pendingLiveReload.value = true
+                    return@collect
                 }
-                if (latest != null && latest.isNotEmpty()) {
-                    ChatMessagePreviewCache.save(chat.id, latest)
-                    if (latest != baseMessages) baseMessages = latest
-                }
-                // 正在查看该会话时收到新消息：同步标记已读，避免退出去列表还显示未读。
-                withContext(Dispatchers.IO) {
-                    AppDataSources.chatSettingSource?.setChatUnread(chat.id, false)
-                }
+                loadLatestMessagesPage()
             }
+    }
+    androidx.compose.runtime.LaunchedEffect(chat.id) {
+        if (!liveMessages) return@LaunchedEffect
+        snapshotFlow { chatListScrollState.isScrolling }.collect { scrolling ->
+            if (!scrolling && pendingLiveReload.value) {
+                pendingLiveReload.value = false
+                loadLatestMessagesPage()
+            }
+        }
     }
 
     // ---------- 加号菜单：照片 / 拍照 / 文件（调用系统原生选择器与相机） ----------
@@ -671,6 +796,29 @@ private fun ChatDetailContent(
 
     fun appendLocalMessage(message: ChatMessage) {
         localMessages = localMessages + message
+    }
+
+    /** 把某条乐观消息标记为发送失败（保留气泡，在 +1 位置显示感叹号）。 */
+    fun markLocalSendFailed(localId: String) {
+        localMessages = localMessages.map {
+            if (it.id == localId) {
+                it.copy(sendState = com.material3tim.data.model.ChatSendState.FAILED)
+            } else {
+                it
+            }
+        }
+        failedLocalMessageIds = failedLocalMessageIds + localId
+    }
+
+    /** 统一成功收尾：合并真实消息（保留乐观消息 key）。失败状态只以 TIM 的 sendStatus 为准。 */
+    fun onOptimisticSendSucceeded(@Suppress("UNUSED_PARAMETER") localId: String) {
+        scope.launch {
+            delay(600)
+            loadLatestMessagesPage()
+            withContext(Dispatchers.IO) {
+                com.material3tim.data.repository.LiveChats.refresh()
+            }
+        }
     }
 
     fun sendPickedMedia(kind: String, file: File, imageWidth: Int = 0, imageHeight: Int = 0) {
@@ -692,6 +840,9 @@ private fun ChatDetailContent(
                 imageWidth = imageWidth,
                 imageHeight = imageHeight,
                 mediaPath = file.absolutePath,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
+                timestampMs = System.currentTimeMillis(),
+                senderAvatarPath = ChatRepository.profile.avatarPath,
             ),
         )
         if (!liveMessages) return
@@ -705,25 +856,9 @@ private fun ChatDetailContent(
                 }
             }
             if (ok) {
-                // 乐观气泡已显示：服务端回显通常 <1s，600ms 后 reload 替换（原 1500ms 纯等待）。
-                delay(600)
-                val reloaded = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
-                }
-                if (reloaded != null) {
-                    baseMessages = reloaded
-                    localMessages = emptyList()
-                }
-                withContext(Dispatchers.IO) {
-                    com.material3tim.data.repository.LiveChats.refresh()
-                }
+                onOptimisticSendSucceeded(localId)
             } else {
-                localMessages = localMessages.filterNot { it.id == localId }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_attach_send_failed),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                markLocalSendFailed(localId)
             }
         }
     }
@@ -804,6 +939,9 @@ private fun ChatDetailContent(
                 videoSeconds = (durationMs / 1000L).toInt(),
                 imageWidth = videoWidth,
                 imageHeight = videoHeight,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
+                timestampMs = System.currentTimeMillis(),
+                senderAvatarPath = ChatRepository.profile.avatarPath,
             ),
         )
         if (!liveMessages) return
@@ -825,25 +963,9 @@ private fun ChatDetailContent(
             }
             Log.i(MediaLogTag, "sendVideo result=$ok chat=${chat.id}")
             if (ok) {
-                // 乐观视频气泡已显示：600ms 后 reload 替换（原 1500ms）。
-                delay(600)
-                val reloaded = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
-                }
-                if (reloaded != null) {
-                    baseMessages = reloaded
-                    localMessages = emptyList()
-                }
-                withContext(Dispatchers.IO) {
-                    com.material3tim.data.repository.LiveChats.refresh()
-                }
+                onOptimisticSendSucceeded(localId)
             } else {
-                localMessages = localMessages.filterNot { it.id == localId }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_attach_send_failed),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                markLocalSendFailed(localId)
             }
         }
     }
@@ -889,6 +1011,9 @@ private fun ChatDetailContent(
                 imageHeight = size.second,
                 isEmojiImage = true,
                 mediaPath = path,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
+                timestampMs = System.currentTimeMillis(),
+                senderAvatarPath = ChatRepository.profile.avatarPath,
             ),
         )
         if (!liveMessages) return
@@ -897,25 +1022,9 @@ private fun ChatDetailContent(
                 AppDataSources.messageSource?.sendCustomEmoji(chat.id, path) ?: false
             }
             if (ok) {
-                // 本地表情气泡已显示：600ms 后 reload 替换（原 1200ms）。
-                delay(600)
-                val reloaded = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
-                }
-                if (reloaded != null) {
-                    baseMessages = reloaded
-                    localMessages = emptyList()
-                }
-                withContext(Dispatchers.IO) {
-                    com.material3tim.data.repository.LiveChats.refresh()
-                }
+                onOptimisticSendSucceeded(localId)
             } else {
-                localMessages = localMessages.filterNot { it.id == localId }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_attach_send_failed),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                markLocalSendFailed(localId)
             }
         }
     }
@@ -1121,7 +1230,7 @@ private fun ChatDetailContent(
                     val reloaded = withContext(Dispatchers.IO) {
                         AppDataSources.messageSource?.loadMessages(chat.id)
                     }
-                    if (reloaded != null) baseMessages = reloaded
+                    if (reloaded != null) applyReloadedMessages(reloaded)
                 }
             }
         }
@@ -1154,7 +1263,7 @@ private fun ChatDetailContent(
                         AppDataSources.messageSource?.loadMessages(chat.id)
                     }
                     if (reloaded != null) {
-                        baseMessages = reloaded
+                        applyReloadedMessages(reloaded)
                         localMessages = emptyList()
                     }
                     withContext(Dispatchers.IO) {
@@ -1245,7 +1354,7 @@ private fun ChatDetailContent(
                 val reloaded = withContext(Dispatchers.IO) {
                     AppDataSources.messageSource?.loadMessages(chat.id)
                 }
-                if (reloaded != null) baseMessages = reloaded
+                if (reloaded != null) applyReloadedMessages(reloaded)
             }
         }
     }
@@ -1358,9 +1467,30 @@ private fun ChatDetailContent(
             ).show()
         }
     }
-    // 超级表情：发送 FaceElement（bridge 构造 sticker 字段）；失败 Toast 反馈。
+    // 超级表情：先乐观气泡，发送失败/8 秒无回显时在 +1 位置显示感叹号。
     val onSendSuperEmoji: (SuperEmojiItem) -> Unit = { item ->
-        scope.launch {
+        val localId = "local_emoji_${System.currentTimeMillis()}"
+        appendLocalMessage(
+            ChatMessage(
+                id = localId,
+                chatId = chat.id,
+                senderName = meName,
+                senderSeed = ChatRepository.profile.avatarSeed,
+                isMe = true,
+                type = ChatMessageType.SUPER_EMOJI,
+                content = item.desc,
+                timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                isRead = true,
+                superEmojiLottiePath = item.lottiePath,
+                superEmojiImagePath = item.imagePath,
+                superEmojiWidth = item.width,
+                superEmojiHeight = item.height,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
+                timestampMs = System.currentTimeMillis(),
+                senderAvatarPath = ChatRepository.profile.avatarPath,
+            ),
+        )
+        if (liveMessages) scope.launch {
             val source = AppDataSources.messageSource
             val ok = if (source == null) {
                 false
@@ -1378,24 +1508,33 @@ private fun ChatDetailContent(
                     }.getOrDefault(false)
                 }
             }
-            android.widget.Toast.makeText(
-                context,
-                if (ok) R.string.emoji_super_sent else R.string.emoji_super_send_failed,
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-            if (ok) {
-                delay(300)
-                val reloaded = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
-                }
-                if (reloaded != null) baseMessages = reloaded
-            }
+            if (ok) onOptimisticSendSucceeded(localId) else markLocalSendFailed(localId)
         }
     }
 
-    // 小黄脸：发送 FaceElement 普通表情（faceType 1/2）。
+    // 小黄脸：先乐观气泡；发送失败/8 秒无回显时在 +1 位置显示感叹号。
     val onSendSystemFace: (SystemFaceItem) -> Unit = { item ->
-        scope.launch {
+        val localId = "local_emoji_${System.currentTimeMillis()}"
+        appendLocalMessage(
+            ChatMessage(
+                id = localId,
+                chatId = chat.id,
+                senderName = meName,
+                senderSeed = ChatRepository.profile.avatarSeed,
+                isMe = true,
+                type = ChatMessageType.SYS_FACE,
+                content = item.desc,
+                timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                isRead = true,
+                imagePath = item.imagePath,
+                imageWidth = 1,
+                imageHeight = 1,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
+                timestampMs = System.currentTimeMillis(),
+                senderAvatarPath = ChatRepository.profile.avatarPath,
+            ),
+        )
+        if (liveMessages) scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     AppDataSources.messageSource?.sendSystemFace(
@@ -1405,18 +1544,7 @@ private fun ChatDetailContent(
                     )
                 }.getOrNull() ?: false
             }
-            android.widget.Toast.makeText(
-                context,
-                if (ok) R.string.emoji_system_face_sent else R.string.emoji_system_face_send_failed,
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-            if (ok) {
-                delay(300)
-                val reloaded = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
-                }
-                if (reloaded != null) baseMessages = reloaded
-            }
+            if (ok) onOptimisticSendSucceeded(localId) else markLocalSendFailed(localId)
         }
     }
 
@@ -1444,6 +1572,75 @@ private fun ChatDetailContent(
             ).show()
         }
     }
+    // 重发失败消息：优先走 TIM 内核 resendMsg（保留原元素/引用/@），拿不到真实 msgId 时退回按内容重发。
+    val onRetryFailedMessage: (ChatMessage) -> Unit = { message ->
+        retryMessage = null
+        val localId = message.id
+        failedLocalMessageIds = failedLocalMessageIds - localId
+        localMessages = localMessages.map {
+            if (it.id == localId) {
+                it.copy(sendState = com.material3tim.data.model.ChatSendState.SENDING)
+            } else {
+                it
+            }
+        }
+        scope.launch {
+            val source = AppDataSources.messageSource
+            val ok = withContext(Dispatchers.IO) {
+                when {
+                    message.chatRecordMsgId != 0L ->
+                        source?.resendMessage(chat.id, message.chatRecordMsgId) == true
+                    message.type == ChatMessageType.IMAGE && message.isEmojiImage &&
+                        !message.mediaPath.isNullOrBlank() ->
+                        source?.sendCustomEmoji(chat.id, message.mediaPath) == true
+                    message.type == ChatMessageType.IMAGE && !message.mediaPath.isNullOrBlank() ->
+                        source?.sendImage(
+                            chat.id,
+                            message.mediaPath,
+                            message.imageWidth,
+                            message.imageHeight,
+                        ) == true
+                    message.type == ChatMessageType.FILE && !message.mediaPath.isNullOrBlank() -> {
+                        val path = message.mediaPath
+                        source?.sendFile(
+                            chat.id,
+                            path,
+                            message.content,
+                            runCatching { File(path).length() }.getOrDefault(0L),
+                        ) == true
+                    }
+                    message.type == ChatMessageType.VIDEO && !message.videoPath.isNullOrBlank() ->
+                        source?.sendVideo(
+                            chatId = chat.id,
+                            filePath = message.videoPath,
+                            thumbPath = message.videoThumbPath,
+                            durationMs = message.videoSeconds * 1000L,
+                            width = message.imageWidth,
+                            height = message.imageHeight,
+                        ) == true
+                    // 超级表情 / 小黄脸 / 语音没有可重建的发送参数：没有真实 msgId 时不能退回发文本。
+                    message.type == ChatMessageType.SUPER_EMOJI ||
+                        message.type == ChatMessageType.SYS_FACE ||
+                        message.type == ChatMessageType.VOICE -> false
+                    message.replyToMsgId != 0L ->
+                        source?.sendTextWithReply(
+                            chatId = chat.id,
+                            text = message.content,
+                            replyToMsgId = message.replyToMsgId,
+                            replySenderUid = message.replyToSenderUid,
+                            replySourceText = message.replyToContent,
+                        ) == true
+                    else -> source?.sendText(chat.id, message.content) == true
+                }
+            }
+            if (!ok) {
+                failedLocalMessageIds = failedLocalMessageIds + localId
+            } else {
+                delay(300)
+                loadLatestMessagesPage()
+            }
+        }
+    }
     val onSend: (String) -> Unit = { raw ->
         val text = raw.trim()
         if (text.isNotEmpty()) {
@@ -1453,16 +1650,29 @@ private fun ChatDetailContent(
             // 一按下发送就收起引用条（不等网络真正发出去），UI 无延迟
             replyTarget = null
             localSeq += 1
+            val localMessageId = "local_${localSeq}"
+            // 乐观消息也带上自己的真实头像路径：否则会先渲染「我」首字占位，reload 后再被真实头像顶掉，
+            // 发送时看起来头像闪一下/渐隐。
+            // LiveProfile 的头像可能因为启动时头像服务未就绪而为空：优先从已加载消息里取自己最近的头像路径。
+            val selfProfile = ChatRepository.profile
+            val previousSelf = baseMessages.asReversed().firstOrNull {
+                it.isMe && !it.senderAvatarPath.isNullOrBlank()
+            }
+            val selfAvatarPath = previousSelf?.senderAvatarPath
+                ?: selfProfile.avatarPath
+                ?: com.material3tim.data.repository.LiveProfile.peek()?.avatarPath
             localMessages = localMessages + ChatMessage(
-                id = "local_${localSeq}",
+                id = localMessageId,
                 chatId = chat.id,
                 senderName = meName,
-                senderSeed = ChatRepository.profile.avatarSeed,
+                senderSeed = previousSelf?.senderSeed ?: selfProfile.avatarSeed,
+                senderAvatarPath = selfAvatarPath,
                 isMe = true,
                 type = ChatMessageType.TEXT,
                 content = text,
                 timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
                 isRead = true,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
                 replyToName = target?.senderName.orEmpty(),
                 replyToContent = target?.content.orEmpty(),
                 replyToMsgId = target?.chatRecordMsgId ?: 0L,
@@ -1495,16 +1705,12 @@ private fun ChatDetailContent(
                             else -> source?.sendText(chat.id, text) ?: false
                         }
                     }
-                    if (ok) {
-                        // 乐观文本气泡已显示：300ms 后 reload 替换（原 600ms）。
+                    if (!ok) {
+                        failedLocalMessageIds = failedLocalMessageIds + localMessageId
+                    } else {
+                        // 不再用 reload 覆盖/删除乐观消息：300ms 后拉一次并合并真实 msgId。
                         delay(300)
-                        val reloaded = withContext(Dispatchers.IO) {
-                            AppDataSources.messageSource?.loadMessages(chat.id)
-                        }
-                        if (reloaded != null) {
-                            baseMessages = reloaded
-                            localMessages = emptyList()
-                        }
+                        loadLatestMessagesPage()
                         withContext(Dispatchers.IO) {
                             com.material3tim.data.repository.LiveChats.refresh()
                         }
@@ -1516,13 +1722,33 @@ private fun ChatDetailContent(
         }
     }
 
+    // 失败消息重发确认：M3E 用 ExpressiveConfirmDialog，Miuix 用 GlassConfirmDialog。
+    when (LocalUiMode.current) {
+        UiMode.Material -> com.material3tim.ui.component.material.ExpressiveConfirmDialog(
+            show = retryMessage != null,
+            title = stringResource(R.string.chat_resend_title),
+            message = stringResource(R.string.chat_resend_message),
+            confirmText = stringResource(R.string.chat_resend_confirm),
+            onConfirm = { retryMessage?.let(onRetryFailedMessage) },
+            onDismissRequest = { retryMessage = null },
+        )
+        UiMode.Miuix -> com.material3tim.ui.component.miuix.glass.GlassConfirmDialog(
+            show = retryMessage != null,
+            title = stringResource(R.string.chat_resend_title),
+            summary = stringResource(R.string.chat_resend_message),
+            confirmText = stringResource(R.string.chat_resend_confirm),
+            cancelText = stringResource(R.string.cancel),
+            onConfirm = { retryMessage?.let(onRetryFailedMessage) },
+            onDismissRequest = { retryMessage = null },
+        )
+    }
+
     // 切换会话时强制销毁旧页面子树、重建 Composition（remember/focus/输入状态全部重置），
     // 避免旧 BasicTextField 的焦点目标/IME 输入连接被复用；key 只包裹页面内容，不影响转场与返回栈。
     key(chat.id) {
         LaunchedEffect(Unit) {
             Log.d("Material3Tim", "ime: chat detail keyed chat=${chat.id}")
         }
-        val chatListScrollState = remember { ChatListScrollState() }
         // 按 chatId 复用 LazyListState：聊天记录/图片页返回时无需手动恢复滚动位置。
         val chatScrollHolder = remember(chat.id) { ChatScrollStateStore.holder(chat.id) }
         val chatListLazyState = chatScrollHolder.listState
@@ -1569,6 +1795,9 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            newerGapActive = hasNewerGap,
+            newerGapBoundary = olderMessages.size,
+            onRequestNewerMessages = onRequestNewerMessages,
             selectionMode = selectionMode,
             selectedMessageIds = selectedMessageIds,
             onToggleSelectMessage = onToggleSelectMessage,
@@ -1578,6 +1807,9 @@ private fun ChatDetailContent(
             onForwardMessage = onForwardMessage,
             onPlusOne = onPlusOne,
             plusOneMessageIds = plusOneMessageIds,
+            failedMessageIds = failedLocalMessageIds,
+            // 点感叹号只是打开确认弹窗，真正重发在弹窗确认后执行。
+            onRetryFailedMessage = { message -> retryMessage = message },
             showPlusOne = showDoubleTapPlusOne,
             showTopBarAvatar = showChatTopBarAvatar,
             onDeleteMessage = onDeleteMessage,
@@ -1625,6 +1857,9 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            newerGapActive = hasNewerGap,
+            newerGapBoundary = olderMessages.size,
+            onRequestNewerMessages = onRequestNewerMessages,
             selectionMode = selectionMode,
             selectedMessageIds = selectedMessageIds,
             onToggleSelectMessage = onToggleSelectMessage,
@@ -1634,6 +1869,9 @@ private fun ChatDetailContent(
             onForwardMessage = onForwardMessage,
             onPlusOne = onPlusOne,
             plusOneMessageIds = plusOneMessageIds,
+            failedMessageIds = failedLocalMessageIds,
+            // 点感叹号只是打开确认弹窗，真正重发在弹窗确认后执行。
+            onRetryFailedMessage = { message -> retryMessage = message },
             showPlusOne = showDoubleTapPlusOne,
             showTopBarAvatar = showChatTopBarAvatar,
             onDeleteMessage = onDeleteMessage,
@@ -1713,8 +1951,24 @@ internal fun mergeHistoryMessages(
     older.forEach { if (seen.add(it.id)) merged.add(it) }
     all.forEach { if (seen.add(it.id)) merged.add(it) }
 
+    // 乐观消息必须和真实消息一起按时间排序，不能简单把 local 追加到末尾：
+    // 否则自己发的消息会一直卡在最底部，别人后发的消息反而显示在它上方。
+    // 同时间戳时：真实消息按 seq 排；local_xxx 按发送序号排；最后用 id 保证稳定。
+    val ordered = merged.sortedWith(
+        compareBy<ChatMessage> { it.timestampMs }
+            .thenBy { it.seq }
+            .thenBy { message ->
+                if (message.id.startsWith("local_")) {
+                    message.id.removePrefix("local_").toIntOrNull() ?: Int.MAX_VALUE
+                } else {
+                    -1
+                }
+            }
+            .thenBy { it.id },
+    )
+
     var previousTime = 0L
-    return merged.map { message ->
+    return ordered.map { message ->
         val time = message.timestampMs
         if (time <= 0L) {
             message

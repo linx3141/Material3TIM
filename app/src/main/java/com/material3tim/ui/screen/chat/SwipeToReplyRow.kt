@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import com.material3tim.ui.UiMode
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.anim.folmeSpring
 
 /**
@@ -100,32 +102,38 @@ internal fun SwipeToReplyRow(
     val settleSpec = rememberSwipeSettleSpec()
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        // 回复提示：默认不显示，随左移进度渐显/放大，松手回弹时淡出。
-        val dragProgress = (-offsetX.value / thresholdPx).coerceIn(0f, 1f)
-        val hintProgress = ((dragProgress - HintAppearProgress) / (1f - HintAppearProgress)).coerceIn(0f, 1f)
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 20.dp)
-                .size(24.dp)
-                .graphicsLayer {
-                    alpha = hintProgress
-                    scaleX = 0.72f + 0.28f * hintProgress
-                    scaleY = 0.72f + 0.28f * hintProgress
-                },
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Reply,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
-            )
+        // 回复提示：只在左滑时进入组合。滚动/普通状态下完全不产生该子树和 graphicsLayer，
+        // 减少每行 RenderNode/绘制命令数量（消息列表滑动的主要开销之一）。
+        if (offsetX.value < -1f) {
+            val dragProgress = (-offsetX.value / thresholdPx).coerceIn(0f, 1f)
+            val hintProgress =
+                ((dragProgress - HintAppearProgress) / (1f - HintAppearProgress)).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 20.dp)
+                    .size(24.dp)
+                    .graphicsLayer {
+                        alpha = hintProgress
+                        scaleX = 0.72f + 0.28f * hintProgress
+                        scaleY = 0.72f + 0.28f * hintProgress
+                    },
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .onSizeChanged { rowWidthPx = it.width.toFloat() }
-                .graphicsLayer { translationX = offsetX.value }
+                // 用 offset（placement 阶段）代替 graphicsLayer：不额外创建 RenderNode 层，
+                // 滑动消息时绘制命令数量明显下降；拖动期间在 placement 中读取 Animatable 不重组。
+                .offset { androidx.compose.ui.unit.IntOffset(offsetX.value.roundToInt(), 0) }
                 .pointerInput(messageId, enabled) {
                     // 多选模式下禁用左滑引用，避免与「点击整行切换选中」互相抢手势。
                     if (!enabled) return@pointerInput
