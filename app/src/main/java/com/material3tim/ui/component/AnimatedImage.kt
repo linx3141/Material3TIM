@@ -27,6 +27,49 @@ import java.io.File
  * - 气泡与图片预览页共用，保证「聊天页气泡」和「点开预览」都在循环播放、不中断。
  */
 
+private val animatedFileCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+/** 只有确实可能是动图的扩展才走 ImageDecoder；普通 PNG 通过 acTL 块快速判断（APNG 才有）。 */
+private fun mayBeAnimatedFile(path: String): Boolean {
+    animatedFileCache[path]?.let { return it }
+    val result = runCatching { detectMayBeAnimated(path) }.getOrDefault(true)
+    animatedFileCache[path] = result
+    return result
+}
+
+private fun detectMayBeAnimated(path: String): Boolean = runCatching {
+    val lower = path.lowercase(java.util.Locale.ROOT)
+    // APNG 常用 .apng 扩展；老资源也可能直接叫 .png。
+    if (lower.endsWith(".apng")) return@runCatching true
+    // 统一读文件头判断格式，不依赖扩展名（TIM 自定义表情/收藏表情扩展名不固定）：
+    // GIF87a/89a、RIFF....WEBP、PNG 且含 acTL（APNG）。
+    java.io.FileInputStream(java.io.File(path)).use { input ->
+        val buffer = ByteArray(8 * 1024)
+        val read = input.read(buffer)
+        if (read < 12) return@runCatching false
+        fun at(i: Int) = buffer[i].toInt() and 0xFF
+        val gif = read >= 4 && at(0) == 'G'.code && at(1) == 'I'.code &&
+            at(2) == 'F'.code && at(3) == '8'.code
+        if (gif) return@runCatching true
+        val webp = at(0) == 'R'.code && at(1) == 'I'.code && at(2) == 'F'.code &&
+            at(3) == 'F'.code && at(8) == 'W'.code && at(9) == 'E'.code &&
+            at(10) == 'B'.code && at(11) == 'P'.code
+        if (webp) return@runCatching true
+        val png = at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4E && at(3) == 0x47
+        if (!png) return@runCatching false
+        var i = 0
+        while (i + 4 <= read) {
+            if (at(i) == 'a'.code && at(i + 1) == 'c'.code &&
+                at(i + 2) == 'T'.code && at(i + 3) == 'L'.code
+            ) {
+                return@runCatching true
+            }
+            i++
+        }
+        false
+    }
+}.getOrDefault(false)
+
 private sealed interface AnimatedImageState {
     data object Loading : AnimatedImageState
     data class Animated(val drawable: AnimatedImageDrawable) : AnimatedImageState
@@ -94,9 +137,26 @@ fun AnimatedOrStaticImage(
     maxDimension: Int = 960,
 ) {
     if (path.isNullOrBlank()) return
-    if (!animate || !loadEnabled) {
-        // 暂停/滚动中：只读缓存不解码；未缓存显示占位，滚动停止后调用方切回 true。
+    // JPG 不可能是动图：直接走静态 bitmap 缓存路径，避免为每张照片启动 ImageDecoder。
+    // 滚动暂停（loadEnabled=false）：只读缓存不解码；未缓存显示占位。
+    if (!loadEnabled) {
         val bitmap = rememberCachedLocalImage(path, maxDimension)
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier,
+            )
+        } else {
+            Box(modifier)
+        }
+        return
+    }
+    // animate=false（表情面板静态格子）或文件本身不是动图：用 BitmapFactory 解码静态首帧，
+    // 不再创建 ImageDecoder / AnimatedImageDrawable。
+    if (!animate || !mayBeAnimatedFile(path)) {
+        val bitmap = rememberLocalImage(path, maxDimension)
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,

@@ -1,7 +1,6 @@
 package com.material3tim.ui.screen.contacts
 
 import android.widget.Toast
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -276,7 +275,7 @@ internal fun ContactListRowMaterial(contact: ContactItem, onClick: () -> Unit) {
         headlineContent = {
             Text(
                 text = contact.name,
-                modifier = Modifier.basicMarquee(),
+                modifier = Modifier,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,

@@ -26,7 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -328,9 +328,10 @@ private fun GlobalSearchMessageRowMaterial(
             leadingContent = {
                 ChatAvatar(
                     name = message.chatName,
-                    seed = message.chatName.hashCode(),
+                    seed = if (message.avatarSeed != 0) message.avatarSeed else message.chatName.hashCode(),
                     size = 44.dp,
                     isGroup = message.isGroup,
+                    avatarPath = message.avatarPath,
                 )
             },
             headlineContent = {
@@ -485,7 +486,8 @@ private fun GlobalSearchLoadingMaterial() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        // M3E Expressive loading（形状变化）。
+        ContainedLoadingIndicator(modifier = Modifier.size(44.dp))
         Spacer(Modifier.height(10.dp))
         Text(
             text = stringResource(R.string.loading),

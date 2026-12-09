@@ -3,6 +3,7 @@ package com.material3tim.ui.screen.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -84,12 +85,29 @@ internal fun chatPreviewTagLabel(tag: ChatPreviewTag): String = stringResource(
 internal fun chatSummaryAnnotated(chat: ChatItem, tagColor: Color): AnnotatedString {
     val summary = chatSummary(chat)
     val tag = chat.previewTag
-    if (tag == null || chat.draft != null) return AnnotatedString(summary)
+    val hasParts = chat.previewParts.isNotEmpty() && chat.draft == null
+    if (tag == null && !hasParts) return AnnotatedString(summary)
     return buildAnnotatedString {
-        withStyle(SpanStyle(color = tagColor)) {
-            append(chatPreviewTagLabel(tag))
+        if (tag != null && chat.draft == null) {
+            withStyle(SpanStyle(color = tagColor)) {
+                append(chatPreviewTagLabel(tag))
+            }
+            append(' ')
         }
-        append(' ')
-        append(summary)
+        if (hasParts) {
+            chat.previewParts.forEachIndexed { index, part ->
+                if (part.text.isNotEmpty()) {
+                    append(part.text)
+                } else {
+                    // 小黄脸/超级表情：用 inline placeholder，Text 端配合同款 inlineContent 显示真实表情。
+                    appendInlineContent(
+                        id = "chat_preview_face_$index",
+                        alternateText = part.description.ifBlank { "[表情]" },
+                    )
+                }
+            }
+        } else {
+            append(summary)
+        }
     }
 }

@@ -38,13 +38,17 @@ fun SuperEmojiAnimation(
     // 优先用 TIM 的静态 PNG 缩略图：解码一次、绘制成本极低；
     // Lottie 仅作为没有 PNG 时的兜底（避免每个表情都创建 Lottie composition）。
     if (!imagePath.isNullOrBlank()) {
-        AnimatedOrStaticImage(
-            path = imagePath,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Fit,
-            modifier = modifier,
-            animate = true,
-        )
+        // 超级表情兜底图都是静态 PNG：直接用 BitmapFactory 解码缓存，
+        // 不走 AnimatedImageDrawable（每个小表情建一个 ImageDecoder 代价很高）。
+        val bitmap = rememberLocalImage(imagePath, maxDimension = 256)
+        if (bitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = modifier,
+            )
+        }
         return
     }
     if (!lottiePath.isNullOrBlank()) {

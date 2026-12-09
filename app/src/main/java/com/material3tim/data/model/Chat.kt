@@ -26,6 +26,19 @@ enum class ChatPreviewTag {
     SpecialCare,
 }
 
+/** 会话列表摘要里的一个片段：文字 / 小黄脸静态图 / 超级表情静态图。 */
+@Immutable
+data class ChatPreviewPart(
+    val text: String = "",
+    /** 小黄脸静态 PNG 路径 */
+    val imagePath: String? = null,
+    val isSuperEmoji: Boolean = false,
+    val superEmojiLottiePath: String? = null,
+    val superEmojiImagePath: String? = null,
+    /** 表情描述（无图时作为文本显示） */
+    val description: String = "",
+)
+
 /**
  * 一条聊天会话（消息页列表项）。第一阶段使用实例数据填充。
  */
@@ -64,6 +77,8 @@ data class ChatItem(
      * 聊天页「向上箭头」按钮据此与 @我 消息合并，从新到旧逐条跳转。
      */
     val previewEventSeqs: List<Long> = emptyList(),
+    /** 摘要的富文本片段（含小黄脸/超级表情）；为空时回退到 [lastMessage]。 */
+    val previewParts: List<ChatPreviewPart> = emptyList(),
 ) {
     val displaySummary: String
         get() = if (draft != null) "[草稿] $draft" else lastMessage

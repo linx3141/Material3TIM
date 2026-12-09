@@ -220,6 +220,7 @@ private fun GroupChatRowMiuix(
             seed = chat.avatarSeed,
             size = 48.dp,
             isGroup = true,
+            avatarPath = chat.avatarPath,
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

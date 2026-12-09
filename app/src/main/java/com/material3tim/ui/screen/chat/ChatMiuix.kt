@@ -25,7 +25,6 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import com.material3tim.data.source.AppDataSources
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +64,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -145,6 +145,9 @@ fun ChatPagerMiuix(
     val scrollBehavior = MiuixScrollBehavior()
     // 首页顶栏固定收起：搜索栏顶部 padding 固定为收起态值，不再随滑动变化。
     val dynamicTopPadding = 12.dp
+    // 实测顶栏高度：PullToRefresh 的 header 需要画在顶栏下方，不能继续用 innerPadding（Miuix
+    // Scaffold 的 innerPadding 不含覆盖式顶栏高度，否则下拉指示器会被顶栏/内容背景盖住）。
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
 
     // Phase 2b：页面级 Glass 采样 backdrop（关闭模糊/无 runtime shader 时为 null，纯色回退）。
     val backdrop = rememberPageBackdrop(enableBlur)
@@ -219,13 +222,19 @@ fun ChatPagerMiuix(
         LocalPageBackdrop provides backdrop,
         LocalGlassMenu provides glassMenu,
     ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 页面底色放到 PullToRefresh 之外：列表本身保持透明，刷新指示器不会被列表背景盖住。
+            .background(colorScheme.surface),
+    ) {
     Scaffold(
         topBar = {
             HyperTopAppBar(
                 title = stringResource(R.string.chats),
                 scrollBehavior = scrollBehavior,
                 expandable = false,
+                modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                 backdrop = backdrop,
                 actions = {
                     if (plusMenuGlassMode) {
@@ -420,7 +429,15 @@ fun ChatPagerMiuix(
                 },
                 refreshTexts = refreshTexts,
                 contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 6.dp,
+                    top = (
+                        if (topBarHeightPx > 0) {
+                            with(androidx.compose.ui.platform.LocalDensity.current) {
+                                topBarHeightPx.toDp()
+                            }
+                        } else {
+                            innerPadding.calculateTopPadding()
+                        }
+                        ) + 18.dp,
                     start = innerPadding.calculateStartPadding(layoutDirection),
                     end = innerPadding.calculateEndPadding(layoutDirection),
                 ),
@@ -436,15 +453,14 @@ fun ChatPagerMiuix(
                             // 采样层要早于 inset/padding：记录不透明底 + 列表内容（不含玻璃顶栏自身）。
                             .then(
                                 if (backdrop != null) {
-                                    Modifier
-                                        .layerBackdrop(backdrop)
-                                        .background(colorScheme.surface)
+                                    Modifier.layerBackdrop(backdrop)
                                 } else {
                                     Modifier
                                 },
                             ),
                         contentPadding = PaddingValues(
-                            top = innerPadding.calculateTopPadding() + 6.dp,
+                            // 与刷新指示器文字之间留出间距，避免文字紧贴第一条会话卡片。
+                            top = innerPadding.calculateTopPadding() + 20.dp,
                             start = innerPadding.calculateStartPadding(layoutDirection),
                             end = innerPadding.calculateEndPadding(layoutDirection),
                         ),
@@ -597,7 +613,7 @@ private fun ChatRowContentMiuix(
                 Text(
                     text = chat.name,
                     // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。
-                    modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
+                    modifier = Modifier,
                     fontWeight = FontWeight(550),
                     color = titleColor,
                     maxLines = 1,
@@ -605,8 +621,9 @@ private fun ChatRowContentMiuix(
                 )
                 Text(
                     text = summary,
+                    inlineContent = chatPreviewInlineContent(chat, size = 14.sp),
                     // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。
-                    modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
+                    modifier = Modifier,
                     fontSize = 12.sp,
                     fontWeight = FontWeight(550),
                     color = secondaryColor,

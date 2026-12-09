@@ -2,7 +2,6 @@ package com.material3tim.ui.screen.chat
 
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -42,9 +41,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import com.material3tim.ui.component.material.LocalListItemShapes
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -307,9 +309,11 @@ fun ChatPagerMaterial(
                                 modifier = Modifier.align(Alignment.Center),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            GlobalSearchUiState.Loading -> CircularProgressIndicator(
-                                modifier = Modifier.align(Alignment.Center),
-                                color = MaterialTheme.colorScheme.primary,
+                            // M3E Expressive loading（形状变化），不要用旧 MD3 圆形转圈。
+                            GlobalSearchUiState.Loading -> ContainedLoadingIndicator(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(48.dp),
                             )
                             GlobalSearchUiState.Failed -> Column(
                                 modifier = Modifier.align(Alignment.Center),
@@ -526,8 +530,8 @@ internal fun ChatListRowMaterial(
             headlineContent = {
                 Text(
                     text = chat.name,
-                    // 滚动中暂停跑马灯（basicMarquee 会带来持续 layout/动画开销）；停止滚动后自动恢复。
-                    modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
+                    // 长标题用省略号截断（跑马灯已移除，避免持续 layout/动画开销）。
+                    modifier = Modifier,
                     fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -537,6 +541,7 @@ internal fun ChatListRowMaterial(
             supportingContent = {
                 Text(
                     text = summary,
+                    inlineContent = chatPreviewInlineContent(chat, size = 15.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -571,7 +576,6 @@ internal fun ChatListRowMaterial(
                             )
                         }
                         if (chat.unreadCount > 0) {
-                            // 免打扰会话的未读徽标用更淡的 surfaceVariant 角色，与正常未读（primary）区分。
                             val mutedUnread = chat.isMuted
                             Badge(
                                 containerColor = if (mutedUnread) {

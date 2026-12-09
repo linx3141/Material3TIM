@@ -11,7 +11,6 @@ import com.material3tim.ui.component.miuix.hyper.HyperTopBarIconButton
 import com.material3tim.ui.component.miuix.hyper.groupedCardItems
 
 import android.widget.Toast
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -356,7 +355,7 @@ private fun ContactRowContentMiuix(contact: ContactItem, modifier: Modifier = Mo
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = contact.name,
-                    modifier = Modifier.basicMarquee(),
+                    modifier = Modifier,
                     fontWeight = FontWeight(550),
                     color = colorScheme.onSurface,
                     maxLines = 1,
@@ -365,7 +364,7 @@ private fun ContactRowContentMiuix(contact: ContactItem, modifier: Modifier = Mo
                 if (contact.signature.isNotBlank()) {
                     Text(
                         text = contact.signature,
-                        modifier = Modifier.basicMarquee(),
+                        modifier = Modifier,
                         fontSize = 12.sp,
                         fontWeight = FontWeight(550),
                         color = colorScheme.onSurfaceVariantSummary,

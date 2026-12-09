@@ -563,6 +563,7 @@ private fun SystemFaceCellMaterial(item: SystemFaceItem, onClick: () -> Unit) {
             contentDescription = item.desc,
             contentScale = ContentScale.Fit,
             modifier = Modifier.size(32.dp),
+                    animate = false,
         )
     }
 }
@@ -810,6 +811,7 @@ private fun FavoriteEmojiGrid(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(6.dp),
+                    animate = false,
                     )
                 } else {
                     Text(
@@ -1050,6 +1052,7 @@ private fun StickerPackCardMaterial(pack: StickerPack, onClick: () -> Unit) {
                         contentDescription = pack.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
+                    animate = false,
                     )
                 } else {
                     // 无本地封面：回退代表性 emoji / 包名首字占位（不空白）。
@@ -1365,6 +1368,7 @@ private fun StickerTabMiuix(
                                         contentDescription = pack.name,
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.size(44.dp),
+                    animate = false,
                                     )
                                 } else {
                                     // 无本地封面：回退代表性 emoji / 包名首字占位（不空白）。
@@ -1500,6 +1504,7 @@ private fun SystemFaceCellMiuix(item: SystemFaceItem, onClick: () -> Unit) {
             contentDescription = item.desc,
             contentScale = ContentScale.Fit,
             modifier = Modifier.size(32.dp),
+                    animate = false,
         )
     }
 }

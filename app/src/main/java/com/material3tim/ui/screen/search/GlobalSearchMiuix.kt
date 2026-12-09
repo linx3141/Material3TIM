@@ -285,9 +285,10 @@ private fun GlobalSearchMessageRowMiuix(
         Row(verticalAlignment = Alignment.CenterVertically) {
             ChatAvatar(
                 name = message.chatName,
-                seed = message.chatName.hashCode(),
+                seed = if (message.avatarSeed != 0) message.avatarSeed else message.chatName.hashCode(),
                 size = 48.dp,
                 isGroup = message.isGroup,
+                avatarPath = message.avatarPath,
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
