@@ -261,6 +261,36 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.tim/com.tencent.mobileqq.ac
 - 拉日志：`adb -s <serial> logcat -d | grep -aE 'Material3Tim|ime:|emoji:|perf:'`。
 - 常见随机问题先怀疑：宿主窗口焦点/IME、NavDisplay 组合重建、缓存竞争、TIM 产品权限。
 
+## 7.1 聊天页消息状态 / 跟随滚动约定（2026-12 起）
+
+### 乐观消息
+- 发送消息先插入 `local_xxx` 乐观消息，**不要**在服务端回显时整表替换/清空本地列表；
+- 回显后按「内容 + 时间（自己消息）」与真实消息匹配，保留 `local_xxx` 作为 LazyColumn key，只合并真实 `msgId/seq/时间/引用` 等字段，避免气泡闪跳；
+- 失败状态只认 TIM `sendStatus`（0=FAILED / 1=SENDING / 2、3=SENT）；发送接口明确返回 false 时可直接标记失败，**不要**自己用固定超时猜测失败（用户已明确要求移除 8s 超时）；
+- 失败消息在 +1 按钮位置显示红色感叹号，点击先弹确认框（M3E `ExpressiveConfirmDialog` / Miuix `GlassConfirmDialog`），确认后优先 `resendMsg`。
+
+### 自动到底部与回底按钮
+- 「在底部」阈值 = 2 个**动态**气泡高度：从可见短文本消息的行高中位数估算，禁止硬编码 dp；
+- 阈值内：自己/别人消息都自动跟随、回底按钮隐藏；超过阈值：自己发仍到底，别人发不自动滚并显示回底按钮；
+- 判断是否跟随要用「新消息插入前」的 nearBottom 快照；大表情会把插入后的距离瞬间推超阈值；
+- 回底角标统计「离开底部后新增的消息数」，不是下方全部消息数；
+- 自动跟随动画：M3E `MaterialTheme.motionScheme.fastSpatialSpec`、Miuix `folmeSpring`；近底部单段弹簧 + 极小误差瞬时补齐，远距离用分帧受限缓动，禁止用 `animateScrollToItem` 预定位造成闪跳；
+- 用户开始拖动（`DragInteraction.Start`）必须取消正在运行的自动跟随。
+
+### 发送状态与重发
+- `MsgRecord.sendStatus` 语义按上表读取；历史消息不要当作发送中；
+- 媒体发送（图片/文件/视频）bridge 阻塞到上传结果，上传过程中不要判失败；失败保留气泡显示感叹号，不再删气泡+Toast；
+- 引用跳转后「回到最底部」优先返回跳转起点消息，返回一次后恢复普通语义。
+
+## 7.2 Miuix 下拉刷新 / 面板 / 浮动按钮约定（2026-12 起）
+
+- Miuix `PullToRefresh` 的 `contentPadding.top` 只用于移动刷新头：必须使用**实测顶栏高度**（`HyperTopAppBar` + `onSizeChanged`），不要直接用 `Scaffold.innerPadding`（Miuix 覆盖式顶栏的场景下会偏小/不可靠）；
+- 列表自身的 `contentPadding.top` 用同一实测顶栏高度，避免首条消息上方出现整页空白；
+- 页面底色放到 `PullToRefresh` 外层的 Box；不要在列表上叠加不透明 `.background(surface)`，否则刷新指示器会被列表背景盖住；
+- 表情/附件面板共用**一个贴底容器** + `animateContentSize()`，通过容器高度驱动主内容 `.offset` 上移（与键盘一致），不要再让两个 `AnimatedVisibility` 同时进出；
+- 浮动按钮不使用 elevation 阴影（出现/消失动画的 layer 会裁断阴影），边距统一用同一个 20dp；引用条显示时按钮 inset 加上引用条高度。
+- 浮动按钮不加角标时也要保证出现/消失动画期间完整显示，禁止用 `System.currentTimeMillis()` 在组合中判断状态。
+
 ## 8. 提交纪律
 
 - 许可证：项目整体 **GPL-3.0**（`LICENSE`）；主题设置页移植自 KernelSU ColorPalette（GPL-3.0），新增代码需与该许可证兼容。
