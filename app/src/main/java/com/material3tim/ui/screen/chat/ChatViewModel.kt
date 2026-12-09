@@ -85,6 +85,10 @@ class ChatViewModel : ViewModel() {
 
     private fun reloadChats(showRefreshing: Boolean) {
         if (!AppDataSources.hasLiveDataSource) return
+        // 下拉刷新：像 TIM 首页一样请求内核同步一次离线消息（内部有 15s 节流）。
+        if (showRefreshing) {
+            runCatching { AppDataSources.messageSource?.requestMessageSync() }
+        }
         refreshJob = viewModelScope.launch {
             if (showRefreshing) _uiState.update { it.copy(isRefreshing = true) }
             val loaded = withContext(Dispatchers.IO) { LiveChats.refresh() }

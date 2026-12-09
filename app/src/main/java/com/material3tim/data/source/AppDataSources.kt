@@ -169,6 +169,9 @@ interface MessageSource {
     /** 直接按 seq 取目标消息附近的一段历史（用于点击引用跳转到很早的消息）。 */
     fun loadHistoryAround(chatId: String, seq: Long, count: Int = 60): List<ChatMessage>? = null
 
+    /** 加载 seq 之后（更新）的一页消息，用于跳转到旧消息后向下补齐中间历史。 */
+    fun loadNewerMessages(chatId: String, afterSeq: Long, count: Int = 40): List<ChatMessage>? = null
+
     fun sendText(chatId: String, text: String): Boolean
 
     /** 删除一条消息；失败返回 false。 */
@@ -181,10 +184,26 @@ interface MessageSource {
     fun forwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean = false
 
     /**
+     * 合并转发消息（TIM 内核 multiForwardMsg，生成一张聊天记录卡片）；[dstChatIds] 每个会话各发一张。
+     * 阻塞，IO 线程调用；全部成功返回 true。
+     */
+    fun multiForwardMessages(
+        srcChatId: String,
+        msgIds: List<Long>,
+        dstChatIds: List<String>,
+    ): Boolean = false
+
+    /**
      * 给一条消息 +1（TIM 的点赞/表情回应）；成功返回 true。
      * 宿主里由 TIM 内核实现，独立 App 恒为 false（UI 提示需在宿主内使用）。
      */
     fun sendPlusOne(chatId: String, msgId: Long): Boolean = false
+
+    /** 请求 TIM 内核拉取离线消息（登录后/下拉刷新时调用，对应 TIM 自己的 startMsgSync）。 */
+    fun requestMessageSync() {}
+
+    /** 重新发送一条发送失败的消息（走 TIM 内核 resendMsg，保留原消息元素）。 */
+    fun resendMessage(chatId: String, msgId: Long): Boolean = false
 
     /** 发送带引用的文本消息；默认退化为普通文本。 */
     fun sendTextWithReply(

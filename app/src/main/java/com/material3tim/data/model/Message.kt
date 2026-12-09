@@ -71,6 +71,8 @@ data class ChatMessage(
     val timeLabel: String = "",
     /** 对方是否已读（仅自己发出的消息） */
     val isRead: Boolean = true,
+    /** 自己的消息发送状态：sending/sent/failed；别人的消息恒为 SENT。 */
+    val sendState: ChatSendState = ChatSendState.SENT,
     /** 语音时长（秒） */
     val voiceSeconds: Int = 0,
     /** 文件大小文本，如 "2.4 MB" */
@@ -250,6 +252,13 @@ data class UserProfile(
     val targetMember: ChatMember? = null,
 )
 
+/** 消息发送状态（仅自己的消息有意义；bridge 从 MsgRecord.sendStatus 映射）。 */
+enum class ChatSendState {
+    SENDING,
+    SENT,
+    FAILED,
+}
+
 /** 全局搜索：一条跨会话命中的消息。 */
 @Immutable
 data class GlobalSearchMessage(
@@ -263,6 +272,9 @@ data class GlobalSearchMessage(
     val timeLabel: String = "",
     /** 消息时间（毫秒；排序/分组用，UI 可忽略）。 */
     val timestampMs: Long = 0L,
+    /** 会话头像（真实本地路径；为空时 UI 用 seed 渐变占位）。 */
+    val avatarPath: String? = null,
+    val avatarSeed: Int = 0,
 )
 
 /** 全局搜索结果（消息/联系人/群聊分组）。 */

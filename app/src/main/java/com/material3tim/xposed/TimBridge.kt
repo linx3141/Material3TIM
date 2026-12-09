@@ -11,6 +11,8 @@ import com.material3tim.data.model.AddFriendSettingInfo
 import com.material3tim.data.model.AddFriendUser
 import com.material3tim.data.model.ChatInfoData
 import com.material3tim.data.model.ChatItem
+import com.material3tim.data.model.ChatPreviewPart
+import com.material3tim.data.model.ChatSendState
 import com.material3tim.data.model.ChatMember
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
@@ -764,17 +766,154 @@ internal object TimBridge {
         isHost = true
     }
 
+    @Volatile
+    private var lastMsgSyncRequestAt = 0L
+    private var msgSyncScheduled = false
+
+    /**
+     * 请求 TIM 内核同步离线消息（TIM 自己的首页下拉刷新 / 会话列表 part 也是调用 `startMsgSync()`）。
+     * 不调用它时，上次登录到本次登录之间的离线消息可能只存在服务端，不会写入本地库，
+     * 我们的 UI 读本地库就会漏消息。节流避免每次 LiveChats 刷新都打一次同步。
+     */
+    fun requestMessageSync() {
+        if (!isHost) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastMsgSyncRequestAt < 15_000L) return
+        lastMsgSyncRequestAt = now
+        mainHandler.post {
+            runCatching {
+                if (!ensureServices()) return@runCatching
+                val service = msgService ?: return@runCatching
+                service.javaClass.getMethod("startMsgSync").invoke(service)
+                Log.i(TAG, "msgSync: startMsgSync requested")
+            }.onFailure {
+                Log.w(TAG, "msgSync: request failed ${it.javaClass.simpleName} ${it.message}")
+            }
+        }
+    }
+
+
+    /**
+     * 每次 Compose UI 重新挂载到宿主 Activity 时调用（含 TIM 登出后重新登录、进程内 Activity 重建）。
+     * - 触发 kernel 运行时检测：登出/重新登录后 runtime 变了会清空旧会话缓存并重建服务；
+     * - 主动刷新会话列表与当前聊天：TIM 登录后会把离线消息同步进本地库，UI 需要重新读取。
+     */
+    /**
+     * 检查宿主是否在登出后重建了 runtime / kernel（同进程重新登录）。
+     * 即使 runtime 实例复用，kernel service 也可能被替换；替换时清空旧会话缓存。
+     */
+    @Synchronized
+    private fun invalidateKernelIfHostRestarted() {
+        val runtime = currentHostRuntime() ?: return
+        if (runtime !== appRuntime) {
+            if (appRuntime != null) resetSessionState()
+            appRuntime = runtime
+            return
+        }
+        val cached = kernelService ?: return
+        val fresh = runCatching {
+            val cl = hostClassLoader() ?: return@runCatching null
+            val kernelClass = Class.forName("com.tencent.qqnt.kernel.api.IKernelService", false, cl)
+            runtime.javaClass
+                .getMethod("getRuntimeService", Class::class.java, String::class.java)
+                .invoke(runtime, kernelClass, "")
+        }.getOrNull() ?: return
+        if (fresh !== cached) {
+            Log.i(TAG, "session: host kernel service replaced, reset session caches")
+            resetSessionState()
+            appRuntime = runtime
+        }
+    }
+
+    fun onHostUiAttached() {
+        if (!isHost) return
+        runCatching { invalidateKernelIfHostRestarted() }
+            .onFailure { Log.w(TAG, "session: kernel identity check failed: ${it.message}") }
+        runCatching { ensureServices() }
+            .onFailure { Log.w(TAG, "session: ensureServices on UI attach failed: ${it.message}") }
+        // 登录后主动拉一次离线消息；再延迟重试，避免登录/网络尚未就绪时同步被丢弃。
+        requestMessageSync()
+        mainHandler.postDelayed({ requestMessageSync() }, 2_000L)
+        mainHandler.postDelayed({ requestMessageSync() }, 6_000L)
+        scheduleLiveChatsRefresh()
+        LiveEvents.emitMessageEvent(
+            MessageEvent(chatId = null, msgIds = emptyList(), kind = MessageEvent.Kind.NEW),
+        )
+        Log.i(TAG, "session: UI attached, requested refresh (runtime=${appRuntime != null})")
+    }
+
     private fun hostClassLoader(): ClassLoader? = MainModule.hostClassLoader
 
     /** 只初始化 kernel 本身；各个子服务在 [ensureServices] 里懒加载重试（kernel 也可能晚就绪）。 */
+    /** 当前宿主 AppRuntime（TIM 登出/重新登录后可能换成新实例）。 */
+    private fun currentHostRuntime(): Any? = runCatching {
+        val cl = hostClassLoader() ?: return@runCatching null
+        val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
+        val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return@runCatching null
+        mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
+    }.getOrNull()
+
+    /**
+     * TIM 登出后重新登录（同进程）时 kernel/子服务/监听器会被重建。
+     * 这里清空所有会话级缓存（联系人映射、分页游标、聊天记录缓存、消息监听注册标记等），
+     * 避免新会话继续用旧 runtime 的对象/旧账号的数据。
+     */
+    @Synchronized
+    private fun resetSessionState() {
+        kernelService = null
+        recentContactService = null
+        msgService = null
+        avatarService = null
+        nativeAvatarService = null
+        buddyService = null
+        profileService = null
+        faceDecoder = null
+        favroamingService = null
+        groupFileProtoReqManagerService = null
+        avatarSizeClass = null
+        avatarSizeSmall = null
+        avatarSizeBig = null
+        servicesReady = false
+        msgListenerRegistered = false
+        msgListenerRegisterAttemptAt = 0L
+        myUid = null
+        myUin = null
+        selfAvatarPathCache = null
+        contacts.clear()
+        chatMeta.clear()
+        uidToUin.clear()
+        loadedContacts = emptyList()
+        olderStates.clear()
+        chatInfoCache.clear()
+        groupMembersCache.clear()
+        groupMemoCache.clear()
+        groupDetailCache.clear()
+        groupMuteCache.clear()
+        groupNoticeCache.clear()
+        imageDownloadRequested.clear()
+        notifyMuteCache.clear()
+        synchronized(chatRecordCache) { chatRecordCache.clear() }
+        Log.i(TAG, "session: reset bridge caches after host runtime change")
+    }
+
+    @Synchronized
     private fun initKernel(): Boolean {
+        val runtime = currentHostRuntime() ?: return false
+        if (runtime !== appRuntime) {
+            val hadRuntime = appRuntime != null
+            if (hadRuntime) resetSessionState()
+            appRuntime = runtime
+            if (hadRuntime) {
+                // 通知已挂载的 UI 重新拉取会话/当前聊天（离线消息由 TIM 登录同步写入本地库）。
+                scheduleLiveChatsRefresh()
+                LiveEvents.emitMessageEvent(
+                    MessageEvent(chatId = null, msgIds = emptyList(), kind = MessageEvent.Kind.NEW),
+                )
+            }
+        }
         if (kernelService != null) return true
         return try {
             val cl = hostClassLoader() ?: return false
-            val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-            val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return false
-            val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ) ?: return false
-            appRuntime = runtime
             val kernelClass = Class.forName("com.tencent.qqnt.kernel.api.IKernelService", false, cl)
             val kernel = runtime.javaClass
                 .getMethod("getRuntimeService", Class::class.java, String::class.java)
@@ -3985,9 +4124,9 @@ internal object TimBridge {
         }
         val senderName = sendRemarkSafe(info, sendMemberName, sendNickName)
         val summaryPrefix = if (isGroup && !senderName.isNullOrBlank()) "$senderName: " else ""
-        val lastMessage = buildString {
-            append(summaryPrefix)
-            append(lastContent ?: "")
+        val previewParts = buildChatPreviewParts(abstract.orEmpty(), summaryPrefix)
+        val lastMessage = previewParts.joinToString("") { part ->
+            part.text.ifEmpty { part.description.ifBlank { "[表情]" } }
         }.ifBlank { if (isTroopAssistant) "点击查看收进群助手的群消息" else "[无消息]" }
 
         val draftFlag = (invokeGetter(info, "getDraftFlag") as? Number)?.toInt() ?: 0
@@ -4083,6 +4222,7 @@ internal object TimBridge {
             avatarPath = avatarPath,
             dataLineKind = dataLineKind,
             previewTag = previewTagInfo.tag,
+            previewParts = previewParts,
             previewEventSeqs = previewTagInfo.eventSeqs,
         )
     } catch (t: Throwable) {
@@ -4289,6 +4429,56 @@ internal object TimBridge {
     }
 
     /**
+     * 加载 seq 之后（更新）的一页消息：搜索/引用跳转到旧消息后，向下滚动补齐与最新一页之间的历史。
+     * getMsgsBySeqAndCount 的 asc=false 返回更新方向；按 seq 过滤保证严格在 afterSeq 之后。
+     */
+    fun loadNewerMessages(chatId: String, afterSeq: Long, count: Int = 40): List<ChatMessage>? {
+        if (!isHost || afterSeq <= 0L) return null
+        if (!ensureServices()) return null
+        val contact = contacts[chatId] ?: return null
+        val service = msgService ?: return null
+        val cl = hostClassLoader() ?: return null
+        return try {
+            val callbackClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.IMsgOperateCallback",
+                false,
+                cl,
+            )
+            val latch = CountDownLatch(1)
+            var records: List<Any?> = emptyList()
+            var errCode = -1
+            val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
+                if (method.name == "onResult" && args != null && args.size >= 3) {
+                    errCode = (args[0] as? Number)?.toInt() ?: -1
+                    @Suppress("UNCHECKED_CAST")
+                    records = (args[2] as? List<Any?>) ?: emptyList()
+                    latch.countDown()
+                }
+                null
+            }
+            val method = service.javaClass.methods.firstOrNull {
+                it.name == "getMsgsBySeqAndCount" && it.parameterCount == 5
+            } ?: return null
+            method.invoke(service, contact, afterSeq, count, false, callback)
+            latch.await(2_500L, TimeUnit.MILLISECONDS)
+            if (errCode != 0 && records.isEmpty()) {
+                Log.i(TAG, "loadNewerMessages($chatId, $afterSeq): err=$errCode")
+                return null
+            }
+            val mapped = records.mapNotNull { record ->
+                record ?: return@mapNotNull null
+                val seq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
+                if (seq <= afterSeq) null else mapMsgRecord(chatId, record)
+            }.sortedWith(compareBy { it.sortTime })
+            Log.i(TAG, "loadNewerMessages($chatId, $afterSeq): ${mapped.size} msgs err=$errCode")
+            mapped.map { it.message.copy(timeSeparator = null) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "loadNewerMessages failed: ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
+    }
+
+    /**
      * 加载更早一页消息（向上翻历史）。用 getMsgsBySeqAndCount 以本页最早消息的 seq 为游标，
      * 返回「累计已加载的更早消息（升序）」；返回空列表表示没有更早的消息了。
      * 阻塞，需在 IO 线程调用。
@@ -4403,6 +4593,43 @@ internal object TimBridge {
             resultCode == 0
         } catch (t: Throwable) {
             Log.e(TAG, "sendElements failed: ${t.javaClass.simpleName} ${t.message}", t)
+            false
+        }
+    }
+
+    /** 重新发送发送失败的消息：内核 `resendMsg(Contact, msgId, IOperateCallback)`，保留原元素（回复/@等）。 */
+    fun resendMessage(chatId: String, msgId: Long): Boolean {
+        if (!isHost || msgId == 0L) return false
+        if (!ensureServices()) return false
+        val contact = contacts[chatId] ?: return false
+        val service = msgService ?: return false
+        val cl = hostClassLoader() ?: return false
+        return try {
+            val callbackClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback",
+                false,
+                cl,
+            )
+            val latch = CountDownLatch(1)
+            var code = -1
+            var message = ""
+            val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
+                if (method.name == "onResult" && args != null && args.isNotEmpty()) {
+                    code = (args[0] as? Number)?.toInt() ?: -1
+                    message = args.getOrNull(1) as? String ?: ""
+                    latch.countDown()
+                }
+                null
+            }
+            val method = service.javaClass.methods.firstOrNull {
+                it.name == "resendMsg" && it.parameterCount == 3
+            } ?: return false
+            method.invoke(service, contact, msgId, callback)
+            latch.await(8, TimeUnit.SECONDS)
+            Log.i(TAG, "resendMessage chat=$chatId msg=$msgId code=$code msg=$message")
+            code == 0
+        } catch (t: Throwable) {
+            Log.w(TAG, "resendMessage failed: ${t.javaClass.simpleName} ${t.message}")
             false
         }
     }
@@ -4640,6 +4867,103 @@ internal object TimBridge {
             code == 0
         } catch (t: Throwable) {
             Log.w(TAG, "forwardMessages failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    /**
+     * 合并转发：TIM 内核 `multiForwardMsg(ArrayList<MultiMsgInfo>, Contact src, Contact dst, cb)`
+     * 的 wrapper 版本（MsgService.Y）。每个目标会话各调用一次，生成一张聊天记录卡片。
+     * 阻塞，需在 IO 线程调用。
+     */
+    fun multiForwardMessages(
+        srcChatId: String,
+        msgIds: List<Long>,
+        dstChatIds: List<String>,
+    ): Boolean {
+        if (!isHost || msgIds.isEmpty() || dstChatIds.isEmpty()) return false
+        if (!ensureServices()) return false
+        val srcContact = contacts[srcChatId] ?: run {
+            val meta = chatMeta[srcChatId] ?: ensureChatContext(srcChatId)
+            meta?.let { ensureKernelContact(srcChatId, it) }
+        } ?: run {
+            Log.w(TAG, "multiForward: src contact unavailable chat=$srcChatId")
+            return false
+        }
+        val service = msgService ?: return false
+        val cl = hostClassLoader() ?: return false
+        return try {
+            val infoClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.MultiMsgInfo", false, cl,
+            )
+            val infoCtor = infoClass.getConstructor(
+                java.lang.Long.TYPE,
+                String::class.java,
+            )
+            val infos = ArrayList<Any>(msgIds.size).apply {
+                msgIds.forEach { id -> add(infoCtor.newInstance(id, "")) }
+            }
+            val callbackClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback", false, cl,
+            )
+            // wrapper MsgService.Y(ArrayList<MultiMsgInfo>, Contact src, Contact dst,
+            //                       ArrayList<MsgElement>, IOperateCallback)
+            val method = service.javaClass.methods.firstOrNull {
+                it.name == "Y" && it.parameterCount == 5
+            } ?: service.javaClass.methods.firstOrNull { m ->
+                m.parameterCount == 5 &&
+                    m.parameterTypes[0] == ArrayList::class.java &&
+                    m.parameterTypes[1].name.endsWith(".Contact") &&
+                    m.parameterTypes[2].name.endsWith(".Contact") &&
+                    m.parameterTypes[3] == ArrayList::class.java &&
+                    m.parameterTypes[4].name.endsWith(".IOperateCallback")
+            } ?: run {
+                Log.w(TAG, "multiForward: wrapper method not found")
+                return false
+            }
+            Log.i(
+                TAG,
+                "multiForward: msgs=${msgIds.size} dst=${dstChatIds.size} method=${method.name}",
+            )
+            var allOk = true
+            for (dstChatId in dstChatIds) {
+                val dstContact = contacts[dstChatId] ?: run {
+                    val meta = chatMeta[dstChatId] ?: ensureChatContext(dstChatId)
+                    meta?.let { ensureKernelContact(dstChatId, it) }
+                } ?: run {
+                    Log.w(TAG, "multiForward: dst contact unavailable chat=$dstChatId")
+                    allOk = false
+                    continue
+                }
+                val latch = CountDownLatch(1)
+                var code = -1
+                var message = ""
+                val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, m, args ->
+                    if (m.name == "onResult" && args != null) {
+                        code = (args.getOrNull(0) as? Number)?.toInt() ?: -1
+                        message = args.getOrNull(1) as? String ?: ""
+                        latch.countDown()
+                    }
+                    defaultValueFor(m.returnType)
+                }
+                method.invoke(
+                    service,
+                    ArrayList(infos),
+                    srcContact,
+                    dstContact,
+                    ArrayList<Any>(),
+                    callback,
+                )
+                latch.await(10, TimeUnit.SECONDS)
+                Log.i(
+                    TAG,
+                    "multiForward: dst=$dstChatId code=$code msg=${message.take(80)}",
+                )
+                if (code != 0) allOk = false
+            }
+            allOk
+        } catch (t: Throwable) {
+            Log.w(TAG, "multiForward failed: ${t.javaClass.simpleName} ${t.message}")
             false
         }
     }
@@ -7354,7 +7678,52 @@ internal object TimBridge {
                 source.content.isNotBlank() &&
                 source.content !in placeholderContents
             if (canRepeatAsText) {
-                val ok = sendTextMessage(chatId, source.content)
+                // A 引用了 B 时，+1 出来的 C 也要引用同一条 B（用户预期是「复读这条回复」而不是纯文本）。
+                // A 的引用可能只有 seq（本地/转发消息缺 msgId），按 seq 补拉 B 拿到真实 msgId/sender/预览。
+                var replyMsgId = if (source.hasReply) source.replyToMsgId else 0L
+                var replySenderUid = source.replyToSenderUid
+                var replySourceText = source.replyToContent
+                if (source.hasReply && replyMsgId == 0L && source.replyToSeq > 0L) {
+                    val target = runCatching { fetchMessageBySeq(chatId, source.replyToSeq) }.getOrNull()
+                    if (target != null) {
+                        replyMsgId = target.chatRecordMsgId
+                        replySenderUid = target.senderUid
+                        replySourceText = target.content
+                        Log.i(
+                            TAG,
+                            "plusOne: resolved reply by seq chat=$chatId seq=${source.replyToSeq} " +
+                                "msgId=$replyMsgId",
+                        )
+                    }
+                }
+                val ok = if (replyMsgId != 0L) {
+                    sendTextMessageWithReply(
+                        chatId = chatId,
+                        text = source.content,
+                        replyToMsgId = replyMsgId,
+                        replySenderUid = replySenderUid,
+                        replySourceText = replySourceText,
+                    ).also { sent ->
+                        if (sent) {
+                            Log.i(
+                                TAG,
+                                "plusOne: repeat text with reply ok chat=$chatId msg=$msgId " +
+                                    "replyTo=$replyMsgId",
+                            )
+                        } else {
+                            // 引用元素构造失败时兜底普通文本，至少把 +1 发出去。
+                            val fallback = sendTextMessage(chatId, source.content)
+                            Log.w(
+                                TAG,
+                                "plusOne: reply send failed, fallback plain text " +
+                                    "chat=$chatId msg=$msgId replyTo=$replyMsgId fallback=$fallback",
+                            )
+                            fallback
+                        }
+                    }
+                } else {
+                    sendTextMessage(chatId, source.content)
+                }
                 if (ok) {
                     Log.i(TAG, "plusOne: repeat text ok chat=$chatId msg=$msgId len=${source.content.length}")
                 } else {
@@ -7812,6 +8181,14 @@ internal object TimBridge {
         val timeMillis = if (msgTime < 10_000_000_000L) msgTime * 1000L else msgTime
         val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMillis))
         val isGroup = meta?.isGroup == true
+        // sendStatus: 0=failed, 1=sending, 2/3=success（TIM AIO 的实际语义）。
+        val rawSendStatus = (invokeGetter(record, "getSendStatus") as? Number)?.toInt() ?: 2
+        val sendState = when {
+            !isMe -> ChatSendState.SENT
+            rawSendStatus == 0 -> ChatSendState.FAILED
+            rawSendStatus == 1 -> ChatSendState.SENDING
+            else -> ChatSendState.SENT
+        }
         val senderAvatarPath = when {
             isMe -> selfAvatarPath()
             isGroup -> memberAvatarPath(senderUid, senderUin)
@@ -7841,6 +8218,7 @@ internal object TimBridge {
             content = described.content,
             timeLabel = timeLabel,
             isRead = true,
+            sendState = sendState,
             voiceSeconds = described.voiceSeconds,
             callVideo = described.callVideo,
             superEmojiLottiePath = described.superEmojiLottiePath,
@@ -8805,6 +9183,119 @@ internal object TimBridge {
         return path
     }
 
+    private fun normalizedFaceDesc(desc: String): String =
+        desc.trim().removePrefix("[").removeSuffix("]").trim()
+
+    /** 小黄脸描述 -> serverId（FaceElement.faceIndex 缺失时按文案兜底，合并转发/会话摘要常见）。 */
+    private val faceDescToServerId: Map<String, Int> by lazy {
+        runCatching {
+            val cl = hostClassLoader() ?: return@runCatching emptyMap()
+            val faceUtil = Class.forName("com.tencent.mobileqq.emoticon.QQSysFaceUtil", false, cl)
+            @Suppress("UNCHECKED_CAST")
+            val order = faceUtil.getMethod("getOrderList").invoke(null) as? List<Any?>
+                ?: return@runCatching emptyMap()
+            val convertToServer = faceUtil.getMethod(
+                "convertToServer",
+                Int::class.javaPrimitiveType,
+            )
+            val getDescription = faceUtil.getMethod(
+                "getFaceDescription",
+                Int::class.javaPrimitiveType,
+            )
+            buildMap {
+                order.forEach { value ->
+                    val localId = (value as? Number)?.toInt() ?: return@forEach
+                    val desc = (getDescription.invoke(null, localId) as? String).orEmpty()
+                    val key = normalizedFaceDesc(desc)
+                    if (key.isBlank()) return@forEach
+                    val serverId = (convertToServer.invoke(null, localId) as? Number)?.toInt() ?: 0
+                    if (serverId > 0) put(key, serverId)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** 超级表情描述 -> 资源条目（合并转发里 FaceElement 缺 packId/stickerId 时用来兜底）。 */
+    private val superEmojiDescToItem: Map<String, SuperEmojiItem> by lazy {
+        runCatching {
+            loadSuperEmojis().orEmpty()
+                .associateBy { normalizedFaceDesc(it.desc) }
+                .filterKeys { it.isNotBlank() }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** faceIndex <= 0 时按表情文案反查 serverId。 */
+    private fun resolveFaceServerId(rawIndex: Int, faceText: String): Int {
+        if (rawIndex > 0) return rawIndex
+        val key = normalizedFaceDesc(faceText)
+        if (key.isBlank()) return 0
+        return faceDescToServerId[key] ?: superEmojiDescToItem[key]?.serverId ?: 0
+    }
+
+    /** 会话列表摘要：把 RecentContact 的 abstract 元素转成带表情的富文本片段。 */
+    private fun buildChatPreviewParts(
+        abstract: List<*>,
+        prefix: String,
+    ): List<ChatPreviewPart> {
+        val parts = ArrayList<ChatPreviewPart>()
+        if (prefix.isNotEmpty()) parts.add(ChatPreviewPart(text = prefix))
+        abstract.forEach { raw ->
+            val element = raw ?: return@forEach
+            val elementType = (invokeGetter(element, "getElementType") as? Number)?.toInt() ?: 0
+            val content = (invokeGetter(element, "getContent") as? String).orEmpty()
+            val emojiId = (invokeGetter(element, "getEmojiId") as? Number)?.toInt() ?: 0
+            val emojiType = (invokeGetter(element, "getEmojiType") as? Number)?.toInt() ?: 0
+            val index = (invokeGetter(element, "getIndex") as? Number)?.toInt() ?: 0
+            val isFace = elementType == ELEMENT_TYPE_FACE ||
+                (emojiId > 0 && elementType != ELEMENT_TYPE_TEXT)
+            if (!isFace) {
+                if (content.isNotEmpty()) parts.add(ChatPreviewPart(text = content))
+                return@forEach
+            }
+            val key = normalizedFaceDesc(content)
+            val superItem = superEmojiDescToItem[key]
+            val rawIndex = if (emojiId > 0) emojiId else index
+            val serverId = resolveFaceServerId(rawIndex, content)
+            val isSuper = emojiType == 3 || superItem != null
+            if (isSuper) {
+                if (superItem != null) {
+                    parts.add(
+                        ChatPreviewPart(
+                            isSuperEmoji = true,
+                            superEmojiLottiePath = superItem.lottiePath,
+                            superEmojiImagePath = superItem.imagePath,
+                            description = content,
+                        ),
+                    )
+                } else {
+                    val (lottie, image) = superEmojiAssetPaths(
+                        serverId = serverId,
+                        packId = "",
+                        stickerId = "",
+                        resultId = "",
+                        surpriseId = "",
+                    )
+                    parts.add(
+                        ChatPreviewPart(
+                            isSuperEmoji = true,
+                            superEmojiLottiePath = lottie,
+                            superEmojiImagePath = image,
+                            description = content,
+                        ),
+                    )
+                }
+            } else {
+                val path = systemFacePngPath(serverId)
+                if (path != null) {
+                    parts.add(ChatPreviewPart(imagePath = path, description = content))
+                } else {
+                    parts.add(ChatPreviewPart(text = content.ifBlank { "[表情]" }))
+                }
+            }
+        }
+        return parts
+    }
+
     /** FaceElement 是否超级表情（TIM 超级表情 faceType=3；兼容只带 stickerType/packId 的旧结构）。 */
     private fun isSuperEmojiFace(face: Any?): Boolean = runCatching {
         if (face == null) return@runCatching false
@@ -9480,10 +9971,12 @@ internal object TimBridge {
             ?.takeIf { isImageContentFile(it) }
         val dynamicPath = (invokeGetter(mf, "getDynamicFacePath") as? String)
             ?.takeIf { isImageContentFile(it) }
-        var path = staticPath ?: dynamicPath
+        // 聊天里用户收藏/自定义表情需要动图：优先 dynamicFacePath（动图资源），
+        // staticFacePath 只在没有动图路径时兜底。表情面板由 UI 侧 animate=false 保持静态。
+        var path = dynamicPath ?: staticPath
         var source = when {
-            staticPath != null -> "static"
             dynamicPath != null -> "dynamic"
+            staticPath != null -> "static"
             else -> "none"
         }
         if (path == null && packId > 0 && rawEmojiId.isNotBlank()) {
@@ -9570,11 +10063,13 @@ internal object TimBridge {
                         if (elements.size == 1) {
                             return describeElements(elements, msgId) to emptyList()
                         }
-                        val faceIndex =
+                        val rawFaceIndex =
                             (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
+                        val faceIndex = resolveFaceServerId(rawFaceIndex, faceText)
                         val packId = (face?.let { invokeGetter(it, "getPackId") } as? String).orEmpty()
                         val stickerId = (face?.let { invokeGetter(it, "getStickerId") } as? String).orEmpty()
                         val info = timSuperEmojiInfo(faceIndex)
+                            ?: superEmojiDescToItem[normalizedFaceDesc(faceText)]
                         val (lottiePath, imagePath) = superEmojiAssetPaths(
                             serverId = faceIndex,
                             packId = packId.ifBlank { info?.packId.orEmpty() },
@@ -9598,9 +10093,11 @@ internal object TimBridge {
                             ),
                         )
                     } else {
-                        val faceIndex =
+                        val rawFaceIndex =
                             (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
-                        val facePath = systemFacePngPath(faceIndex)
+                        val facePath = systemFacePngPath(
+                            resolveFaceServerId(rawFaceIndex, faceText),
+                        )
                         if (facePath != null) {
                             flushText()
                             parts.add(
@@ -9885,12 +10382,15 @@ internal object TimBridge {
                     val faceText = (face?.let { invokeGetter(it, "getFaceText") } as? String).orEmpty()
                     val faceElementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
                     if (isSuperEmojiFace(face)) {
-                        val faceIndex = (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
+                        val rawFaceIndex =
+                            (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
+                        val faceIndex = resolveFaceServerId(rawFaceIndex, faceText)
                         val packId = (face?.let { invokeGetter(it, "getPackId") } as? String).orEmpty()
                         val stickerId = (face?.let { invokeGetter(it, "getStickerId") } as? String).orEmpty()
                         val resultId = (face?.let { invokeGetter(it, "getResultId") } as? String).orEmpty()
                         val surpriseId = (face?.let { invokeGetter(it, "getSurpriseId") } as? String).orEmpty()
                         val info = timSuperEmojiInfo(faceIndex)
+                            ?: superEmojiDescToItem[normalizedFaceDesc(faceText)]
                         val (lottiePath, imagePath) = superEmojiAssetPaths(
                             serverId = faceIndex,
                             packId = packId.ifBlank { info?.packId.orEmpty() },
@@ -9906,9 +10406,11 @@ internal object TimBridge {
                             superEmojiImagePath = imagePath,
                         )
                     }
-                    val normalFaceIndex =
+                    val rawNormalFaceIndex =
                         (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
-                    val facePath = systemFacePngPath(normalFaceIndex)
+                    val facePath = systemFacePngPath(
+                        resolveFaceServerId(rawNormalFaceIndex, faceText),
+                    )
                     if (facePath != null) {
                         return ElementInfo(
                             type = ChatMessageType.SYS_FACE,
@@ -15978,6 +16480,62 @@ internal object TimBridge {
      * 联系人/群聊走本地 loadContacts/loadRecentChats 过滤（快且可靠）。
      * 阻塞，IO 线程调用；失败返回 null，关键词为空返回空结果。
      */
+    /** 搜索页联系人头像：用当前缓存/已下载头像覆盖 ContactItem（loadedContacts 可能缓存了下载完成前的 null）。 */
+    private fun resolveSearchContactAvatar(contact: ContactItem): ContactItem {
+        val uid = contact.id.removePrefix("tim_friend_")
+        if (uid.isBlank()) return contact
+        val path = userAvatarPath(uid, uinForUid(uid)) ?: return contact
+        return if (path == contact.avatarPath) contact else contact.copy(avatarPath = path)
+    }
+
+    /** 搜索页会话头像（群/单聊）：会话列表可能当时还没下载完，这里用 ChatMeta 再解析一次当前缓存路径。 */
+    private fun resolveSearchChatAvatar(chat: ChatItem): ChatItem {
+        if (chat.avatarPath != null) return chat
+        val meta = chatMeta[chat.id] ?: return chat
+        val path = if (chat.isGroup) {
+            scheduleGroupAvatarDownload(meta, meta.groupCode)
+        } else {
+            userAvatarPath(meta.peerUid, meta.peerUin)
+        } ?: return chat
+        return chat.copy(avatarPath = path)
+    }
+
+    /**
+     * 搜索结果显示前最多等 800ms 让头像落地：
+     * - 联系人：头像可能刚由 loadContacts 触发异步下载；
+     * - 群聊：会话列表的群头像下载是后台任务。
+     * 搜索在 IO 线程执行，短暂轮询不会卡 UI；拿不到则仍用占位图，下次搜索可恢复。
+     */
+    private fun awaitSearchAvatars(
+        contacts: List<ContactItem>,
+        groups: List<ChatItem>,
+        messageChats: List<ChatItem>,
+    ): Triple<List<ContactItem>, List<ChatItem>, List<ChatItem>> {
+        if (contacts.isEmpty() && groups.isEmpty() && messageChats.isEmpty()) {
+            return Triple(contacts, groups, messageChats)
+        }
+        val deadline = android.os.SystemClock.uptimeMillis() + 800L
+        var resolvedContacts = contacts
+        var resolvedGroups = groups
+        var resolvedChats = messageChats
+        while (true) {
+            resolvedContacts = contacts.map(::resolveSearchContactAvatar)
+            resolvedGroups = groups.map(::resolveSearchChatAvatar)
+            resolvedChats = messageChats.map(::resolveSearchChatAvatar)
+            val allResolved = resolvedContacts.none { it.avatarPath == null } &&
+                resolvedGroups.none { it.avatarPath == null } &&
+                resolvedChats.none { it.avatarPath == null }
+            if (allResolved || android.os.SystemClock.uptimeMillis() >= deadline) break
+            runCatching { Thread.sleep(100L) }
+        }
+        // 顺手回填 loadedContacts，联系人页后续返回也能直接拿到头像。
+        if (resolvedContacts != contacts) {
+            val byId = resolvedContacts.associateBy { it.id }
+            loadedContacts = loadedContacts.map { old -> byId[old.id] ?: old }
+        }
+        return Triple(resolvedContacts, resolvedGroups, resolvedChats)
+    }
+
     fun searchAll(keyword: String, messageLimit: Int = 50): GlobalSearchResult? {
         if (!isHost) return null
         val query = keyword.trim()
@@ -16004,13 +16562,33 @@ internal object TimBridge {
                     Log.w(TAG, "search: groups failed: ${it.javaClass.simpleName} ${it.message}")
                 }
                 .getOrDefault(emptyList())
+            // 消息结果行也要显示“命中会话”的头像：从最近会话里找出对应 ChatItem 一并解析。
+            val messageChats = messages.mapNotNull { msg ->
+                recent.firstOrNull { it.id == msg.chatId }
+            }.distinctBy { it.id }
+            val (contactsWithAvatar, groupsWithAvatar, resolvedMessageChats) =
+                awaitSearchAvatars(contacts, groups, messageChats)
+            val avatarByChatId = resolvedMessageChats.associateBy { it.id }
+            val messagesWithAvatars = messages.map { msg ->
+                avatarByChatId[msg.chatId]?.let { chat ->
+                    msg.copy(avatarPath = chat.avatarPath, avatarSeed = chat.avatarSeed)
+                } ?: msg
+            }
             Log.i(
                 TAG,
-                "search: keyword=${query.take(40)} msgs=${messages.size} contacts=${contacts.size} " +
-                    "groups=${groups.size} recentChats=${recent.size} " +
+                "search: keyword=${query.take(40)} msgs=${messagesWithAvatars.size} " +
+                    "contacts=${contactsWithAvatar.size} groups=${groupsWithAvatar.size} " +
+                    "recentChats=${recent.size} " +
+                    "contactAvatars=${contactsWithAvatar.count { it.avatarPath != null }} " +
+                    "groupAvatars=${groupsWithAvatar.count { it.avatarPath != null }} " +
+                    "messageAvatars=${messagesWithAvatars.count { it.avatarPath != null }} " +
                     "elapsedMs=${android.os.SystemClock.uptimeMillis() - started}",
             )
-            GlobalSearchResult(messages = messages, contacts = contacts, groups = groups)
+            GlobalSearchResult(
+                messages = messagesWithAvatars,
+                contacts = contactsWithAvatar,
+                groups = groupsWithAvatar,
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "search: failed keyword=${query.take(40)}: ${t.javaClass.simpleName} ${t.message}")
             null
@@ -16048,6 +16626,8 @@ internal object TimBridge {
                     preview = searchPreviewOf(message),
                     timeLabel = searchTimeLabel(message.timestampMs),
                     timestampMs = message.timestampMs,
+                    avatarPath = chat.avatarPath,
+                    avatarSeed = chat.avatarSeed,
                 )
             }
         }
@@ -22455,6 +23035,12 @@ internal class TimMessageSource : MessageSource {
     override fun loadHistoryAround(chatId: String, seq: Long, count: Int): List<ChatMessage>? =
         TimBridge.loadHistoryAround(chatId, seq, count)
 
+    override fun loadNewerMessages(
+        chatId: String,
+        afterSeq: Long,
+        count: Int,
+    ): List<ChatMessage>? = TimBridge.loadNewerMessages(chatId, afterSeq, count)
+
     override fun sendText(chatId: String, text: String): Boolean = TimBridge.sendTextMessage(chatId, text)
 
     override fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean =
@@ -22482,6 +23068,11 @@ internal class TimMessageSource : MessageSource {
     /** +1（复读消息）：桥层用「重发/转发自身」实现，详细日志见 TimBridge.sendPlusOne。 */
     override fun sendPlusOne(chatId: String, msgId: Long): Boolean =
         TimBridge.sendPlusOne(chatId, msgId)
+
+    override fun resendMessage(chatId: String, msgId: Long): Boolean =
+        TimBridge.resendMessage(chatId, msgId)
+
+    override fun requestMessageSync() = TimBridge.requestMessageSync()
 
     override fun loadChatRecord(
         chatId: String,
@@ -22545,6 +23136,12 @@ internal class TimMessageSource : MessageSource {
 
     override fun downloadedFilePath(chatId: String, msgId: Long, elementId: Long): String? =
         TimBridge.downloadedFilePath(chatId, msgId, elementId)
+
+    override fun multiForwardMessages(
+        srcChatId: String,
+        msgIds: List<Long>,
+        dstChatIds: List<String>,
+    ): Boolean = TimBridge.multiForwardMessages(srcChatId, msgIds, dstChatIds)
 
     override fun forwardMessages(
         srcChatId: String,

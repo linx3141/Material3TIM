@@ -214,6 +214,8 @@ internal object UiHost {
         com.material3tim.data.source.AppDataSources.searchSource = TimSearchSource()
         com.material3tim.data.source.AppDataSources.callSource = TimCallSource()
         com.material3tim.data.source.AppDataSources.friendManageSource = TimFriendManageSource()
+        // TIM 登出后重新登录 / Activity 重建时，重新挂载 UI 需要刷新会话与聊天数据。
+        TimBridge.onHostUiAttached()
         com.material3tim.data.repository.LiveChats.update(null)
         java.util.concurrent.Executors.newSingleThreadExecutor().execute {
             runCatching {
@@ -365,6 +367,8 @@ internal object UiHost {
             showNativeReturnButton(activity)
             return
         }
+        // 回前台时补一次离线消息同步（内部 15s 节流）：后台期间 TIM 可能断线重连漏消息。
+        runCatching { TimBridge.requestMessageSync() }
         val view = hosted[activity] ?: return
         configureWindow(activity)
         HostOwners.get(activity)?.onResume()
@@ -411,6 +415,7 @@ internal object UiHost {
      * TIM 窗口背景（灰色）。这里除了设置一次窗口标志，还给 decor 挂上 layout / insets 监听，
      * 在 TIM 改动之后重新应用，保证平板横竖屏都始终沉浸。
      */
+
     private fun configureWindow(activity: Activity) {
         applyImmersiveWindowFlags(activity)
         synchronized(immersiveHooked) {
