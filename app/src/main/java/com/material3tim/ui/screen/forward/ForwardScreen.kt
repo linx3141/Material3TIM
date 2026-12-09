@@ -75,7 +75,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * @param preview 单条转发的来源消息摘要（多选转发为空字符串）。
  */
 @Composable
-fun ForwardScreen(srcChatId: String, msgIds: List<Long>, preview: String = "") {
+fun ForwardScreen(
+    srcChatId: String,
+    msgIds: List<Long>,
+    preview: String = "",
+    merged: Boolean = false,
+) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -121,7 +126,11 @@ fun ForwardScreen(srcChatId: String, msgIds: List<Long>, preview: String = "") {
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
                         runCatching {
-                            messageSource.forwardMessages(srcChatId, msgIds, targets)
+                            if (merged) {
+                                messageSource.multiForwardMessages(srcChatId, msgIds, targets)
+                            } else {
+                                messageSource.forwardMessages(srcChatId, msgIds, targets)
+                            }
                         }.getOrDefault(false)
                     }
                     android.widget.Toast.makeText(

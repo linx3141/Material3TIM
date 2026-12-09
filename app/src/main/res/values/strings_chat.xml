@@ -123,4 +123,10 @@
     <string name="group_files_search_hint">搜索群文件</string>
     <string name="group_files_search_empty">没有找到匹配的文件</string>
     <string name="group_files_search_failed">搜索失败，请重试</string>
+    <string name="forward_mode_one_by_one">逐条转发</string>
+    <string name="forward_mode_merged">合并转发</string>
+    <string name="chat_send_failed">发送失败</string>
+    <string name="chat_resend_title">重新发送？</string>
+    <string name="chat_resend_message">这条消息发送失败，是否重新发送？</string>
+    <string name="chat_resend_confirm">重新发送</string>
 </resources>

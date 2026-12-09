@@ -130,6 +130,8 @@ sealed interface Route : NavKey, Parcelable {
         val msgIds: List<Long>,
         /** 来源消息摘要（单条转发时展示在转发页顶部预览卡）；多选转发为空，仅显示条数。 */
         val preview: String = "",
+        /** true=合并转发成一张聊天记录卡片；false=逐条转发。 */
+        val merged: Boolean = false,
     ) : Route
 
     @Parcelize

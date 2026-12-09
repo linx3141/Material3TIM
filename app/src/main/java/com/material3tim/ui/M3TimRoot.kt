@@ -313,7 +313,7 @@ fun M3TimRoot(
                             )
                         }
                         entry<Route.Forward>(swipeDismiss = swipeDismiss) { key ->
-                            ForwardScreen(key.srcChatId, key.msgIds, key.preview)
+                            ForwardScreen(key.srcChatId, key.msgIds, key.preview, key.merged)
                         }
                         entry<Route.ChatImage>(swipeDismiss = swipeDismiss) { key ->
                             ChatImageScreen(
