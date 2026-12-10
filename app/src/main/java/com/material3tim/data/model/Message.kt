@@ -35,6 +35,8 @@ data class ChatPart(
     val superEmojiImagePath: String? = null,
     /** 表情含义（contentDescription/无资源时的兜底文本）。 */
     val faceDescription: String = "",
+    /** QQ 系统小黄脸/超级表情的 serverId（用于点击时加载动画）。 */
+    val faceServerId: Int = 0,
 )
 
 /** 聊天消息类型。 */
@@ -105,6 +107,8 @@ data class ChatMessage(
     /** 超级表情原始尺寸（用于按比例放大显示；0 表示未知）。 */
     val superEmojiWidth: Int = 0,
     val superEmojiHeight: Int = 0,
+    /** QQ 系统小黄脸/超级表情 serverId（点击播放动画用）。 */
+    val faceServerId: Int = 0,
     /** 是否显示时间分隔条（例如 "今天 14:32"） */
     val timeSeparator: String? = null,
     /** 消息时间戳（毫秒，真实消息用；示例数据为 0）。加载更早消息后用它重排时间分隔条。 */

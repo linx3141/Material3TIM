@@ -8662,6 +8662,7 @@ internal object TimBridge {
             superEmojiImagePath = described.superEmojiImagePath,
             superEmojiWidth = described.superEmojiWidth,
             superEmojiHeight = described.superEmojiHeight,
+            faceServerId = described.faceServerId,
             fileSize = described.fileSize,
             showSenderName = isGroup && !isMe,
             senderAvatarPath = senderAvatarPath,
@@ -8768,6 +8769,8 @@ internal object TimBridge {
         val superEmojiImagePath: String? = null,
         val superEmojiWidth: Int = 0,
         val superEmojiHeight: Int = 0,
+        /** 系统小黄脸/超级表情 serverId（点击播放动画用）。 */
+        val faceServerId: Int = 0,
     )
 
     // ---------------------------------------------------------------------
@@ -9714,6 +9717,27 @@ internal object TimBridge {
             Log.w(TAG, "sysFace: decode failed serverId=$serverId")
         }
         return path
+    }
+
+    /** 点击小黄脸时加载 TIM 的 APNG/GIF 动画 Drawable；没有动画资源返回 null。 */
+    fun systemFaceAnimDrawable(serverId: Int): android.graphics.drawable.Drawable? {
+        if (!isHost || serverId <= 0) return null
+        val cl = hostClassLoader() ?: return null
+        return runCatching {
+            val faceUtil = Class.forName(
+                "com.tencent.mobileqq.emoticon.QQSysFaceUtil",
+                false,
+                cl,
+            )
+            val localId = (faceUtil
+                .getMethod("convertToLocal", Int::class.javaPrimitiveType)
+                .invoke(null, serverId) as? Number)?.toInt() ?: serverId
+            faceUtil
+                .getMethod("getFaceGifDrawable", Int::class.javaPrimitiveType)
+                .invoke(null, localId) as? android.graphics.drawable.Drawable
+        }.onFailure {
+            Log.w(TAG, "sysFace: anim drawable failed serverId=$serverId ${it.javaClass.simpleName}")
+        }.getOrNull()
     }
 
     private fun normalizedFaceDesc(desc: String): String =
@@ -10755,14 +10779,14 @@ internal object TimBridge {
                                 superEmojiLottiePath = lottiePath,
                                 superEmojiImagePath = imagePath,
                                 faceDescription = faceText.ifBlank { "超级表情" },
+                                faceServerId = faceIndex,
                             ),
                         )
                     } else {
                         val rawFaceIndex =
                             (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
-                        val facePath = systemFacePngPath(
-                            resolveFaceServerId(rawFaceIndex, faceText),
-                        )
+                        val partFaceServerId = resolveFaceServerId(rawFaceIndex, faceText)
+                        val facePath = systemFacePngPath(partFaceServerId)
                         if (facePath != null) {
                             flushText()
                             parts.add(
@@ -10775,6 +10799,7 @@ internal object TimBridge {
                                     elementId =
                                         (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L,
                                     isSystemFace = true,
+                                    faceServerId = partFaceServerId,
                                 ),
                             )
                         } else {
@@ -11111,13 +11136,13 @@ internal object TimBridge {
                             elementId = faceElementId,
                             superEmojiLottiePath = lottiePath,
                             superEmojiImagePath = imagePath,
+                            faceServerId = faceIndex,
                         )
                     }
                     val rawNormalFaceIndex =
                         (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
-                    val facePath = systemFacePngPath(
-                        resolveFaceServerId(rawNormalFaceIndex, faceText),
-                    )
+                    val normalFaceServerId = resolveFaceServerId(rawNormalFaceIndex, faceText)
+                    val facePath = systemFacePngPath(normalFaceServerId)
                     if (facePath != null) {
                         return ElementInfo(
                             type = ChatMessageType.SYS_FACE,
@@ -11128,6 +11153,7 @@ internal object TimBridge {
                             emojiImage = true,
                             mediaPath = facePath,
                             elementId = faceElementId,
+                            faceServerId = normalFaceServerId,
                         )
                     }
                     return ElementInfo(ChatMessageType.TEXT, faceText.ifBlank { "[表情]" })
@@ -24778,6 +24804,9 @@ internal class TimEmojiSource : EmojiSource {
     override fun loadSuperEmojis(): List<SuperEmojiItem>? = TimBridge.loadSuperEmojis()
 
     override fun loadSystemFaces(): List<SystemFaceItem>? = TimBridge.loadSystemFaces()
+
+    override fun loadSystemFaceAnimDrawable(serverId: Int): android.graphics.drawable.Drawable? =
+        TimBridge.systemFaceAnimDrawable(serverId)
 
     override fun loadFavoriteEmojis(): List<CustomEmoji>? = TimBridge.loadFavoriteEmojis()
 

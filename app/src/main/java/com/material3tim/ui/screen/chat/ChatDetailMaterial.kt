@@ -231,6 +231,7 @@ import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.SuperEmojiAnimation
+import com.material3tim.ui.component.SystemFaceAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
 import com.material3tim.ui.component.ime.rememberKeyboardHeightDp
@@ -1764,6 +1765,7 @@ private fun InlinePartsBubbleMaterial(
     position: ChatBubblePosition,
     uriHandler: androidx.compose.ui.platform.UriHandler,
     parts: List<ChatPart> = message.parts,
+    facePlayToken: Int = 0,
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -1785,18 +1787,18 @@ private fun InlinePartsBubbleMaterial(
             }
         }
     }
-    val inlineContent = remember(parts) {
+    val inlineContent = remember(parts, facePlayToken) {
         parts.mapIndexedNotNull { index, part ->
             if (part.kind != ChatPartKind.IMAGE) return@mapIndexedNotNull null
             val content: (@Composable () -> Unit)? = when {
                 part.isSystemFace && part.imagePath != null -> {
                     {
-                        AnimatedOrStaticImage(
-                            path = part.imagePath,
+                        SystemFaceAnimation(
+                            imagePath = part.imagePath,
+                            serverId = part.faceServerId,
                             contentDescription = null,
-                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
-                            maxDimension = 256,
+                            playToken = facePlayToken,
                         )
                     }
                 }
@@ -1808,6 +1810,8 @@ private fun InlinePartsBubbleMaterial(
                             contentDescription = part.faceDescription,
                             fallbackText = "🙂",
                             modifier = Modifier.fillMaxSize(),
+                            clickToPlay = true,
+                            playToken = facePlayToken,
                         )
                     }
                 }
@@ -2208,6 +2212,13 @@ private fun SystemFaceBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
+    var facePlayToken by remember(message.id) { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier.clickable(
+            indication = null,
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+        ) { facePlayToken += 1 },
+    ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     InlinePartsBubbleMaterial(
         message = message,
@@ -2215,6 +2226,7 @@ private fun SystemFaceBubbleMaterial(
         content = content,
         position = position,
         uriHandler = remember(context) { openLinkHandler(context) },
+        facePlayToken = facePlayToken,
         parts = listOf(
             ChatPart(
                 kind = ChatPartKind.IMAGE,
@@ -2223,9 +2235,12 @@ private fun SystemFaceBubbleMaterial(
                 imageHeight = 1,
                 emojiImage = true,
                 isSystemFace = true,
+                faceServerId = message.faceServerId,
             ),
         ),
     )
+    }
+
 }
 
 /** 超级表情：与混排完全一致的行内渲染（单独一个表情也同高）。 */
@@ -2236,6 +2251,13 @@ private fun SuperEmojiBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
+    var facePlayToken by remember(message.id) { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier.clickable(
+            indication = null,
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+        ) { facePlayToken += 1 },
+    ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     InlinePartsBubbleMaterial(
         message = message,
@@ -2243,6 +2265,7 @@ private fun SuperEmojiBubbleMaterial(
         content = content,
         position = position,
         uriHandler = remember(context) { openLinkHandler(context) },
+        facePlayToken = facePlayToken,
         parts = listOf(
             ChatPart(
                 kind = ChatPartKind.IMAGE,
@@ -2256,6 +2279,8 @@ private fun SuperEmojiBubbleMaterial(
             ),
         ),
     )
+    }
+
 }
 
 /** 通话记录气泡：语音/视频通话图标 + TIM 原生文案（如「通话时长 01:23」「对方已取消」）。 */

@@ -408,6 +408,12 @@ interface EmojiSource {
     /** 阻塞加载 QQ 系统小黄脸列表（静态内置表情）；失败返回 null。必须在后台线程调用。 */
     fun loadSystemFaces(): List<com.material3tim.data.model.SystemFaceItem>? = null
 
+    /**
+     * 加载 QQ 小黄脸的动画 Drawable（TIM 的 APNG/GIF 版本）；没有动画资源/失败返回 null。
+     * 阻塞，必须在 IO 线程调用。
+     */
+    fun loadSystemFaceAnimDrawable(serverId: Int): android.graphics.drawable.Drawable? = null
+
     /** 阻塞加载收藏表情；失败返回 null。必须在后台线程调用。 */
     fun loadFavoriteEmojis(): List<CustomEmoji>?
 
