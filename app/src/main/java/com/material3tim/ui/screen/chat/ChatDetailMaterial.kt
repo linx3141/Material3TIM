@@ -821,9 +821,9 @@ internal fun ChatDetailMaterial(
                 onOpenInfo = onOpenInfo,
                 comingSoon = comingSoon,
             )
-            // 聊天内容整体作为一张圆角浮层：从顶栏下沿到屏幕底，上圆角 = 屏幕圆角的一半（min 8dp）。
-            // 外层底色与顶栏同色（surfaceContainer）：圆角外侧（两个上角切掉的区域）露出的是顶栏色，
-            // 视觉上顶栏像一直延伸下来；内层深一档（surfaceDim）再裁圆角，形成层次。
+            // 聊天内容区：保持与原 Scaffold 一致的 surfaceContainer 底色。
+            // PR 的输入区重构曾用 surfaceDim 做「圆角浮层」制造层次，但和本项目原有聊天页底色差异过大
+            // （用户反馈背景颜色变了）；这里统一回 surfaceContainer，保留结构但不改变观感。
             val sheetTopCorner = rememberChatSheetTopCorner()
             Box(
                 modifier = Modifier
@@ -836,7 +836,7 @@ internal fun ChatDetailMaterial(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(sheetTopCorner)
-                        .background(MaterialTheme.colorScheme.surfaceDim),
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                     // 下拉加载更早消息：M3E 的 PullToRefreshBox（与消息列表页同一套加载动画）。
