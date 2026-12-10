@@ -424,6 +424,16 @@ fun ChatPagerMiuix(
                 stringResource(R.string.chat_refresh_complete),
             )
 
+            // 顶栏实际高度取「onSizeChanged 实测」和「Scaffold innerPadding.top」的较大值：
+            // 覆盖式 HyperTopAppBar 带 bottomContent（搜索栏）时，若 onSizeChanged 只量到标题行，
+            // 刷新指示器会有一截被顶栏/搜索栏盖住；innerPadding 是 Scaffold 对 topBarPlaceable
+            // 的真实测量高度，两者取 max 可保证指示器完整露出。
+            val effectiveTopBarHeight = with(density) {
+                maxOf(
+                    topBarHeightPx,
+                    innerPadding.calculateTopPadding().roundToPx(),
+                ).toDp()
+            }
             PullToRefresh(
                 isRefreshing = uiState.isRefreshing,
                 pullToRefreshState = pullToRefreshState,
@@ -433,15 +443,7 @@ fun ChatPagerMiuix(
                 },
                 refreshTexts = refreshTexts,
                 contentPadding = PaddingValues(
-                    top = (
-                        if (topBarHeightPx > 0) {
-                            with(androidx.compose.ui.platform.LocalDensity.current) {
-                                topBarHeightPx.toDp()
-                            }
-                        } else {
-                            innerPadding.calculateTopPadding()
-                        }
-                        ) + 18.dp,
+                    top = effectiveTopBarHeight + 18.dp,
                     start = innerPadding.calculateStartPadding(layoutDirection),
                     end = innerPadding.calculateEndPadding(layoutDirection),
                 ),
