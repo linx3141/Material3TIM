@@ -2634,8 +2634,8 @@ private fun ChatInputBarMaterial(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 水平 8dp：图标（22dp 在 48dp 钮内）距胶囊边 21dp，与 28dp 圆角贴合且左右对称。
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            // 左右 12dp = 消息列表 contentPadding 的水平边距，和对方/自己头像到屏幕边缘的距离一致。
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
