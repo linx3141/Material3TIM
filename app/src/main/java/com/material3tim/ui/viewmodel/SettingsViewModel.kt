@@ -55,6 +55,7 @@ class SettingsViewModel(
                     floatingNavigationBarStyle = repo.floatingNavigationBarStyle,
                     floatingNavigationBarPosition = repo.floatingNavigationBarPosition,
                     pageScale = repo.pageScale,
+                    navTransitionStyle = repo.navTransitionStyle,
                 )
             }
         }
@@ -191,6 +192,12 @@ class SettingsViewModel(
         val value = style.coerceIn(0, 1)
         repo.topAppBarStyle = value
         _uiState.update { it.copy(topAppBarStyle = value) }
+    }
+
+    fun setNavTransitionStyle(style: Int) {
+        val value = style.coerceIn(0, 1)
+        repo.navTransitionStyle = value
+        _uiState.update { it.copy(navTransitionStyle = value) }
     }
 
     fun setShowNavigationBar(show: Boolean) {

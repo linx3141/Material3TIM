@@ -65,6 +65,7 @@ import com.material3tim.ui.component.bottombar.rememberMainPagerState
 import com.material3tim.ui.component.bottombar.useNavigationRail
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Navigator
+import com.material3tim.ui.navigation3.CrossActivityTransition
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.navigation3.rememberNavigator
 import com.material3tim.ui.screen.about.AboutScreen
@@ -128,6 +129,7 @@ import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
@@ -239,8 +241,15 @@ fun M3TimRoot(
                 }
 
                 val navDisplay = @Composable {
+                    // 导航转场：Miuix 默认（整页滑动+视差）或 AOSP 跨应用/预测性返回风格（example 同款实现）。
+                    val navTransition = if (uiState.navTransitionStyle == 1) {
+                        CrossActivityTransition
+                    } else {
+                        NavTransitions.MiuixDefault
+                    }
                     NavDisplay(
                         backStack = navigator.backStack,
+                        transition = navTransition,
                         effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
                         onBack = { navigator.pop() },
                     ) {

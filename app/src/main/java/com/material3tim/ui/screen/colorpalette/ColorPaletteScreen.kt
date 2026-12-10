@@ -61,6 +61,7 @@ fun ColorPaletteScreen() {
         onSetShowTopAppBar = viewModel::setShowTopAppBar,
         onSetTopAppBarStyle = viewModel::setTopAppBarStyle,
         onSetShowNavigationBar = viewModel::setShowNavigationBar,
+        onSetNavTransitionStyle = viewModel::setNavTransitionStyle,
         onSetNavigationBarMode = viewModel::setNavigationBarMode,
         onSetFloatingNavigationBarStyle = viewModel::setFloatingNavigationBarStyle,
         onSetFloatingNavigationBarPosition = viewModel::setFloatingNavigationBarPosition,

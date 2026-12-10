@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Brightness3
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.Brightness7
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DesignServices
@@ -346,6 +347,19 @@ fun ColorPaletteScreenMaterial(
                                 summary = stringResource(id = R.string.settings_enable_swipe_dismiss_summary),
                                 checked = uiState.enableSwipeDismiss,
                                 onCheckedChange = actions.onSetEnableSwipeDismiss,
+                            )
+                        },
+                        {
+                            SegmentedDropdownItem(
+                                icon = Icons.Rounded.Animation,
+                                title = stringResource(R.string.settings_nav_transition_style),
+                                summary = stringResource(R.string.settings_nav_transition_style_summary),
+                                items = listOf(
+                                    stringResource(R.string.settings_nav_transition_style_miuix),
+                                    stringResource(R.string.settings_nav_transition_style_aosp),
+                                ),
+                                selectedIndex = uiState.navTransitionStyle.coerceIn(0, 1),
+                                onItemSelected = actions.onSetNavTransitionStyle,
                             )
                         },
                         {

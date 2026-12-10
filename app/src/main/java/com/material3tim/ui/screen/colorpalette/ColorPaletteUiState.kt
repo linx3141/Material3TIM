@@ -31,6 +31,7 @@ data class ColorPaletteScreenActions(
     val onSetShowTopAppBar: (Boolean) -> Unit,
     val onSetTopAppBarStyle: (Int) -> Unit,
     val onSetShowNavigationBar: (Boolean) -> Unit,
+    val onSetNavTransitionStyle: (Int) -> Unit,
     val onSetNavigationBarMode: (Int) -> Unit,
     val onSetFloatingNavigationBarStyle: (Int) -> Unit,
     val onSetFloatingNavigationBarPosition: (Int) -> Unit,

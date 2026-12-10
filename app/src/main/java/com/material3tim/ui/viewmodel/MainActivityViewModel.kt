@@ -61,6 +61,7 @@ class MainActivityViewModel(
             enableSwipeDismiss = settingRepo.enableSwipeDismiss,
             pagerInterceptionMode = settingRepo.pagerInterceptionMode,
             uiMode = UiMode.fromValue(settingRepo.uiMode),
+            navTransitionStyle = settingRepo.navTransitionStyle,
         )
     }
 }

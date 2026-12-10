@@ -39,6 +39,8 @@ data class SettingsUiState(
     /** 悬浮底栏位置（仅 Original 风格）：0=居中，1=靠左，2=靠右。 */
     val floatingNavigationBarPosition: Int = 0,
     val pageScale: Float = 1.0f,
+    /** 导航转场风格：0=Miuix 默认，1=AOSP 跨应用/预测性返回风格。 */
+    val navTransitionStyle: Int = 0,
 )
 
 @Immutable

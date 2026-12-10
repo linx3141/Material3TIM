@@ -104,6 +104,10 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getInt("floating_navigation_bar_position", 0)
         set(value) = prefs.edit { putInt("floating_navigation_bar_position", value.coerceIn(0, 2)) }
 
+    override var navTransitionStyle: Int
+        get() = prefs.getInt("nav_transition_style", 0)
+        set(value) = prefs.edit { putInt("nav_transition_style", value.coerceIn(0, 1)) }
+
     override var navigationRailExpanded: Boolean
         get() = prefs.getBoolean("nav_rail_expanded", false)
         set(value) = prefs.edit { putBoolean("nav_rail_expanded", value) }
@@ -133,5 +137,6 @@ val UI_SETTINGS_KEYS = setOf(
     "floating_navigation_bar_position",
     "enable_swipe_dismiss",
     "pager_interception_mode",
+    "nav_transition_style",
     "ui_mode",
 )

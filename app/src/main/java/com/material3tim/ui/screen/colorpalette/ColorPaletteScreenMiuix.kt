@@ -92,7 +92,8 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarGlassButton
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
@@ -115,13 +116,7 @@ fun ColorPaletteScreenMiuix(
     // 给 TabRow 单独一个只录制不透明底色的采样层（同一份兜底逻辑与表情/附件面板 Tab 相同）。
     // colorScheme 是 @Composable getter，必须在组合期取出后给 draw lambda 捕获。
     val surfaceColor = colorScheme.surface
-    val tabBackdrop = rememberLayerBackdrop(
-        graphicsLayer = androidx.compose.ui.graphics.rememberGraphicsLayer(),
-        onDraw = {
-            drawRect(surfaceColor)
-            drawContent()
-        },
-    )
+    val tabBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
     val listState = rememberLazyListState()
     val uiState = state.uiState
     val currentColorMode = state.currentColorMode
@@ -145,7 +140,7 @@ fun ColorPaletteScreenMiuix(
                                 modifier = Modifier.graphicsLayer {
                                     if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
                                 },
-                                imageVector = MiuixIcons.Back,
+                                imageVector = MiuixIcons.Symbol.Back.toImageVector(),
                                 contentDescription = null,
                                 tint = colorScheme.onBackground
                             )
@@ -411,6 +406,7 @@ fun ColorPaletteScreenMiuix(
                             if (uiState.showTopAppBar) {
                                 add(MiuixLayoutSettingRow.TopAppBarStyle)
                             }
+                            add(MiuixLayoutSettingRow.NavTransitionStyle)
                             add(MiuixLayoutSettingRow.ShowNavigationBar)
                             if (uiState.showNavigationBar) {
                                 add(MiuixLayoutSettingRow.NavigationBadge)
@@ -456,6 +452,19 @@ fun ColorPaletteScreenMiuix(
                                         startAction = null,
                                         backdrop = backdrop,
                                         onSelectedIndexChange = actions.onSetTopAppBarStyle,
+                                    )
+
+                                    MiuixLayoutSettingRow.NavTransitionStyle -> ColorPaletteDropdownPreference(
+                                        title = stringResource(R.string.settings_nav_transition_style),
+                                        summary = stringResource(R.string.settings_nav_transition_style_summary),
+                                        items = listOf(
+                                            stringResource(R.string.settings_nav_transition_style_miuix),
+                                            stringResource(R.string.settings_nav_transition_style_aosp),
+                                        ),
+                                        selectedIndex = uiState.navTransitionStyle.coerceIn(0, 1),
+                                        startAction = null,
+                                        backdrop = backdrop,
+                                        onSelectedIndexChange = actions.onSetNavTransitionStyle,
                                     )
 
                                     MiuixLayoutSettingRow.ShowNavigationBar -> SwitchPreference(
@@ -918,6 +927,8 @@ private enum class MiuixLayoutSettingRow {
     ShowNavigationBar,
     /** 底栏角标（显示底栏时显示）。 */
     NavigationBadge,
+    /** 导航转场风格 MiuiX / AOSP。 */
+    NavTransitionStyle,
     /** 标准底栏显示模式（显示底栏且非悬浮底栏时显示）。 */
     NavigationBarMode,
     /** 悬浮底栏开关（显示底栏时显示）。 */
