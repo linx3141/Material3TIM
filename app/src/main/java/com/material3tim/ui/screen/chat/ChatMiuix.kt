@@ -437,6 +437,17 @@ fun ChatPagerMiuix(
             PullToRefresh(
                 isRefreshing = uiState.isRefreshing,
                 pullToRefreshState = pullToRefreshState,
+                // 采样层放到 PullToRefresh 根上：header 与列表在同一个 layer 里按顺序绘制，
+                // 列表自己的不透明采样层不会盖住下拉指示器伸到列表区域里的下半截。
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (backdrop != null) {
+                            Modifier.layerBackdrop(backdrop)
+                        } else {
+                            Modifier
+                        },
+                    ),
                 onRefresh = {
                     actions.onRefresh()
                     refreshTick.intValue++
@@ -455,15 +466,7 @@ fun ChatPagerMiuix(
                             .fillMaxSize()
                             .scrollEndHaptic()
                             .overScrollVertical()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection)
-                            // 采样层要早于 inset/padding：记录不透明底 + 列表内容（不含玻璃顶栏自身）。
-                            .then(
-                                if (backdrop != null) {
-                                    Modifier.layerBackdrop(backdrop)
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(
                             // 与刷新指示器文字之间留出间距，避免文字紧贴第一条会话卡片。
                             top = innerPadding.calculateTopPadding() + 20.dp,
