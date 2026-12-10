@@ -232,6 +232,7 @@ import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.SuperEmojiAnimation
 import com.material3tim.ui.component.SystemFaceAnimation
+import com.material3tim.ui.component.QqFaceVisualTransformation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
 import com.material3tim.ui.component.ime.rememberKeyboardHeightDp
@@ -2798,6 +2799,9 @@ private fun ChatInputBarMaterial(
                         lineHeight = TextUnit.Unspecified,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
+                    // 输入框不显示 [超级:xxx]/[xxx] 原文，按 token 显示成 Unicode 表情；
+                    // 原始文本仍是 token，发送时由 bridge 还原成 FaceElement。
+                    visualTransformation = QqFaceVisualTransformation,
                     onTextLayout = { lineCount = it.lineCount },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
