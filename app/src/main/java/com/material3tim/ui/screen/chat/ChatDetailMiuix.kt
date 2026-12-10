@@ -20,6 +20,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -40,6 +41,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,15 +55,19 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -123,12 +130,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.debounce
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.material3tim.ui.theme.LocalShowTopAppBar
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -183,6 +192,11 @@ import com.material3tim.ui.component.SuperEmojiAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
 import com.material3tim.ui.component.ime.rememberKeyboardHeightDp
+import com.material3tim.ui.component.ime.serverImeHeightPx
+import com.material3tim.ui.component.ime.ImeInsetDragController
+import com.material3tim.ui.component.ime.imeDragGestures
+import com.material3tim.ui.component.ime.imeOverscrollPull
+import com.material3tim.ui.component.ime.rememberImeInsetDragController
 import com.material3tim.ui.component.MiuixProgressBar
 import com.material3tim.ui.component.DraggableMiuixProgressBar
 import com.material3tim.ui.component.VoicePlaybackController
@@ -209,6 +223,11 @@ import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.icon.symbol.AddCircle
@@ -312,6 +331,8 @@ internal fun ChatDetailMiuix(
     val enableBlur = LocalEnableBlur.current
     // Phase 2b：页面级 Glass 采样 backdrop（关闭模糊/无 runtime shader 时为 null → 纯色回退）。
     val backdrop = rememberPageBackdrop(enableBlur)
+    // 输入区叠层的独立采样源（只记录消息列表），见 ChatComposerPanel。
+    val composerBackdrop = rememberPageBackdrop(enableBlur)
     // 页面内容层长按菜单宿主状态：host 在 NavDisplay 子树内，返回手势优先关菜单。
     val glassMenu = remember { GlassMenuState() }
     // 聊天页顶栏始终是钉住的小标题（不展开大标题），scrollBehavior 只用于玻璃栏的滚动态样式。
@@ -355,6 +376,11 @@ internal fun ChatDetailMiuix(
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
             chatScrollSignal?.isScrolling = scrolling
         }
+    }
+    // PR 输入区重构：列表是否还能向下滚动（回到最底部 FAB 显隐用）。
+    var canScrollForward by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.canScrollForward }.collect { canScrollForward = it }
     }
     // 右上角「向上箭头」跳转：把未读 @我 消息与最近会话 msgBox 事件消息
     // （有新文件 / 有人回复我 / 群公告 / 红包等，来自 chat.previewEventSeqs）合并，
@@ -514,6 +540,87 @@ internal fun ChatDetailMiuix(
     }
 
     val chatInputFocusRequester = remember { FocusRequester() }
+    // ime insets（px）：面板打开时**快照当下 insets** 冻结（isImeVisibleNow 可能滞后返回 false，
+    // 不能依赖它判定）——面板 = 键盘位，不接收 window inset 的 ime 跳变；
+    // 面板收起后恢复 raw 跟随（与真实键盘同步）。Dp.value 是 dp 数值，必须经 toPx() 转换。
+    val composerDensity = LocalDensity.current
+    val navBottomPx = with(composerDensity) { navigationBarBottom.toPx() }.toInt()
+    // ime 占位（px）= kbd 状态值本身（旧结构输入栏底部的最终落点，不要减 nav）。
+    // 绝对逐帧跟随 raw 值，不做任何平滑/滤波；raw 越过真实键盘顶的冲顶由
+    // imeInsetPx 里的「服务端 frame 上界 + 稳态」静态钳制处理。
+    fun currentImePx(): Int = with(composerDensity) { keyboardHeightState.value.toPx() }.toInt()
+    // 键盘稳态：raw 上升后首次回落且不是收起（>100px）= 弹出动画的真实终值
+    //（动画 target 是冲顶错值，实测 764→1078→985px）；raw 追上冻结快照 = 键盘就位，
+    // 冻结使命完成随即清除（之后的收起完全跟随 raw，不受冻结影响）。
+    var imeSettlePx by remember { mutableIntStateOf(0) }
+    var panelImeSnapshotPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(keyboardHeightState) {
+        var prev = 0
+        snapshotFlow { keyboardHeightState.value }.collect { dp ->
+            val raw = with(composerDensity) { dp.toPx() }.toInt()
+            // raw【上升】追到冻结快照 = 键盘就位（面板→键盘恢复），冻结使命完成随即
+            // 清除。下落/静止方向不解除：「键盘→面板」切换瞬间 raw 还停在快照高度上，
+            // 无方向限定会立即解除冻结，键盘下落会让占位/麦克风抖一下。
+            if (panelImeSnapshotPx in 1..raw && raw > prev) panelImeSnapshotPx = 0
+            // 前后差分学稳态（服务端反射的兜底）：弹出动画越过真实终值后一次性回落
+            // ~nav（实测 1078→985 = -93px ≈ nav78），回落值即真实稳态。任何稳态已知时
+            // 都可更新（键盘真实高度变化时也能立刻学到新值）；纯差分判断，无弹簧无动画。
+            val delta = raw - prev
+            // 面板切换期间不学习：键盘收起动画的下落帧会被误记成稳态。
+            if (composer.panel == ChatPanel.None && delta < 0 && -delta in 50..150 && raw > 300) {
+                imeSettlePx = raw
+            }
+            prev = raw
+        }
+    }
+    // 稳态兜底：raw 稳定 150ms 且 >100px 即键盘就位，记稳态；收起（≤100px）时
+    // **保留**稳态不重置——输入法每次弹出都会重演「缩窗前大 frame」的冲顶动画，
+    // 稳态跨收起持久保存，下次弹出全程被钳住（旧写法收起即重置，导致每次重开都冲顶）。
+    LaunchedEffect(keyboardHeightState) {
+        snapshotFlow { keyboardHeightState.value }
+            .debounce(150)
+            .collect { dp ->
+                val raw = with(composerDensity) { dp.toPx() }.toInt()
+                if (raw > 100) imeSettlePx = raw
+            }
+    }
+    val composerView = LocalView.current
+    val imeInsetPx: () -> Int = {
+        val raw = currentImePx()
+        // 冲顶上界（静态，无动画）：服务端 frame（WM 推送那一刻就带着缩窗后的真实
+        // 键盘顶，动画值要等动画结束才看到）优先；反射拿不到时用差分学到的稳态兜底。
+        val serverPx = serverImeHeightPx(composerView)
+        val bound = if (serverPx > 0) serverPx else imeSettlePx
+        val clamped = if (bound > 0 && raw > bound) bound else raw
+        // 键盘位冻结（静态，无动画）：面板从键盘切来后 raw 未追上前，输入区钉在快照
+        //——insets 迟到/爬升都不会把输入区拽下去；raw 追上即自然接管。
+        if (panelImeSnapshotPx > 0 && clamped < panelImeSnapshotPx) panelImeSnapshotPx else clamped
+    }
+    // 「键盘位」占位高度——唯一的位置真源：键盘 insets（面板期间=快照）/ 面板实测高 / 安全区，取最大。
+    // 列表视口底、输入区底、FAB 都只认它：三态互换天然连续，永远不会把两个占位相加。
+    // 预见性返回进行中：面板槽高已随手势收缩，占位只认它（同 M3E：冻结快照
+    // 是给面板↔键盘互换用的，手势是把面板送走）。
+    // 面板预见性返回进度（0=就位，1=完全拖出）：手势逐帧 snap（跟手）；
+    // ChatComposerPanel 用它驱动面板槽高（复用键盘位机制），occupant/麦克风同步跟随。
+    val panelBackProgress = remember { Animatable(0f) }
+    val occupantPx: () -> Int = {
+        val ime = if (panelBackProgress.value > 0f) 0 else imeInsetPx()
+        maxOf(ime, panelHeightPx, navBottomPx)
+    }
+    // 手指驱动的键盘上拉/收起（输入栏拖动 + 列表到底下拉，见 ImeInsetDragController）。
+    val imeDragController = rememberImeInsetDragController(
+        onPrepareShow = {
+            imeController.requestFocusSilently { chatInputFocusRequester.requestFocus() }
+        },
+        onFallbackShow = { imeController.requestShow("drag") },
+        onTriggerHide = { imeController.hideIme("drag") },
+        // 拖到全开落位后：IME 视觉已在场，必须补 InputConnection 服务
+        //（否则 show 阶梯 already-visible 早退 → Gboard 退化英文键盘、无光标）。
+        onSettledShown = {
+            chatInputFocusRequester.requestFocus()
+            imeController.serveAfterInsetVisible()
+        },
+    )
     // 打开面板前记录键盘是否展开：关闭面板时若之前是展开状态则恢复键盘，否则保持收起不动 IME。
     var imeWasVisibleBeforePanel by remember { mutableStateOf(false) }
     val onTogglePanel: (ChatPanel) -> Unit = { target ->
@@ -522,19 +629,26 @@ internal fun ChatDetailMiuix(
         composer.togglePanel(target)
         if (composer.isPanelOpen) {
             imeWasVisibleBeforePanel = imeWasVisible
+            // 此刻 insets 尚未清零：快照 = 输入框当前所在的键盘顶，冻结后输入框原地不动。
+            panelImeSnapshotPx = currentImePx()
             focusManager.clearFocus()
             keyboardController?.hide()
             // keyboardController.hide() 在宿主窗口里可能不生效，显式走 IMM 收起键盘。
             imeController.hideIme("panel")
         } else if (imeWasVisibleBeforePanel) {
             // 关闭面板且打开前键盘是展开的：重新聚焦输入框并弹回键盘。
+            // 键盘即将回来：保留快照钉住占位，insets 回来后无缝交接。
             imeWasVisibleBeforePanel = false
             runCatching { chatInputFocusRequester.requestFocus() }
             imeController.requestShow("panel-closed")
+        } else {
+            // 纯关闭（无键盘恢复）：清快照，输入区随面板收起平滑落回。
+            panelImeSnapshotPx = 0
         }
     }
     val onPanelAction: (ChatPanel) -> Unit = { target ->
         imeWasVisibleBeforePanel = imeController.isImeVisibleNow()
+        panelImeSnapshotPx = currentImePx()
         composer.dismissAtPicker()
         composer.showPanel(target)
         focusManager.clearFocus()
@@ -545,16 +659,49 @@ internal fun ChatDetailMiuix(
         imeWasVisibleBeforePanel = false
         composer.closePanels()
         composer.dismissAtPicker()
-    }
-    // 系统返回键/返回手势：有内联面板打开时先关闭面板（不 pop 导航）；无面板时 enabled=false
+    }    // 系统返回键/返回手势：有内联面板打开时先关闭面板（不 pop 导航）；无面板时 enabled=false
     // 交给系统/导航默认返回。@ 成员 Sheet 是最上层（ModalBottomSheet/Overlay 自身也会消费返回），
     // 若事件到达页面则优先关闭它，再关表情/附件面板。
-    val hasBackDismissablePanel = atSheetVisible || composer.isPanelOpen
-    BackHandler(enabled = hasBackDismissablePanel) {
-        when {
-            atSheetVisible -> composer.dismissAtPicker()
-            composer.isPanelOpen -> composer.closePanels()
-            else -> Unit
+    // 面板预见性返回进度（0=就位，1=完全拖出）：面板内容下移+淡出；输入栏一起下移
+    //（Miuix 按钮无 morph 结构，不接图标形变）。
+    LaunchedEffect(composer.isPanelOpen) {
+        if (composer.isPanelOpen) panelBackProgress.snapTo(0f)
+    }
+    // 提交关闭后槽位归零（progress=1 时槽高恒 0）：进度一并归零。
+    // 不归零的话门条件（progress > 0）残留——occupant 的 ime 分量被永久清零
+    //（键盘再弹输入栏不跟随）、morph 的 (1-进度) 因子永久为 0（按钮卡在 × 不回 +）。
+    LaunchedEffect(panelHeightPx, composer.isPanelOpen) {
+        if (panelHeightPx == 0 && !composer.isPanelOpen && panelBackProgress.value > 0f) {
+            // 等面板退出动画（300ms）收尾再归零：提交瞬间槽高已恒 0（progress=1），
+            // 立即归零会让槽高按「还在退出中的内容高」瞬间回满——面板闪回展开再闪没。
+            delay(350)
+            if (!composer.isPanelOpen) panelBackProgress.snapTo(0f)
+        }
+    }
+    // @ 成员 Sheet：普通 BackHandler。
+    BackHandler(enabled = atSheetVisible) {
+        composer.dismissAtPicker()
+    }
+    // 表情/附件面板：预见性返回——on end 补完离场后提交关闭，取消回弹。
+    PredictiveBackHandler(enabled = composer.isPanelOpen) { progressFlow ->
+        val commit: suspend () -> Unit = {
+            // on end：从松手进度补完离场（150ms），再关闭；进度停在 1——
+            // 面板已随槽高滑出，关闭动画不可见，下次打开归零。
+            panelBackProgress.animateTo(1f, tween(150, easing = FastOutSlowInEasing))
+            panelImeSnapshotPx = 0
+            composer.closePanels()
+        }
+        try {
+            progressFlow.collect { panelBackProgress.snapTo(it.progress) }
+            commit()
+        } catch (e: CancellationException) {
+            // 流以取消收场有两种含义：真取消（回弹）或提交释放（ROM 把提交也走取消）。
+            // 按系统提交阈值同款的进度分流：过半即提交，否则回弹（200ms）。
+            if (panelBackProgress.value >= 0.5f) {
+                commit()
+            } else {
+                panelBackProgress.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+            }
         }
     }
 
@@ -621,7 +768,10 @@ internal fun ChatDetailMiuix(
             }
         },
     ) {
-    CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+    CompositionLocalProvider(
+        LocalPageBackdrop provides backdrop,
+        LocalChatComposerBackdrop provides composerBackdrop,
+    ) {
     Scaffold(
         topBar = {
             // 聊天页与 M3E 对齐：顶栏始终是钉住的小标题（expandable = false），
@@ -794,15 +944,9 @@ internal fun ChatDetailMiuix(
                         end = contentEndPadding,
                         bottom = contentBottomPadding,
                     )
-                    // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
-                    .padding(bottom = navigationBarBottom)
-                    .offset {
-                        val keyboardShiftPx = (keyboardHeightState.value - navigationBarBottom)
-                            .roundToPx().coerceAtLeast(0)
-                        val shiftPx = maxOf(keyboardShiftPx, panelHeightPx)
-                        if (shiftPx > 0) IntOffset(0, -shiftPx) else IntOffset.Zero
-                    },
-            ) {
+                    // 键盘/面板的「键盘位」位移全部由列表自己的 offset（= occupantPx）承担，
+                    // Column 不再有 ime offset——输入区也不再被动接收 window inset 的 ime。
+                ) {
                 // 下拉加载更早消息：Miuix 的 PullToRefresh（与消息列表页/KSU 超级用户列表一致的样式）。
                 val pullToRefreshState = rememberPullToRefreshState()
                 val loadOlderTexts = listOf(
@@ -811,7 +955,28 @@ internal fun ChatDetailMiuix(
                     stringResource(R.string.chat_load_older_loading),
                     stringResource(R.string.chat_load_older_complete),
                 )
-                Box(modifier = Modifier.weight(1f)) {
+                // 列表区域：只记录消息列表（surface 底 + 内容）到独立的 composerBackdrop，
+                // 供输入区模糊带采样。不能复用页面 backdrop——页面采样层在 Scaffold 内容树里，
+                // 会连带记录输入区自身，模糊带就变成「模糊自己」等于没有效果。
+                // 叠层式的输入区必须浮在列表之上而不是与列表并列占位：
+                // 所以列表和输入区放在同一个 Box 里，列表 fillMaxSize 铺满，输入区叠在底部。
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // 列表视口底 = 占位 - nav：冷态视口铺满到屏幕底（消息从手势条
+                        // 区域滚过、被压暗带罩出渐变）；键盘态 = 老公式 kbd-nav；面板态 = slot-nav。
+                        .offset { IntOffset(0, -(occupantPx() - navBottomPx)) }
+                        .then(
+                            if (composerBackdrop != null) {
+                                Modifier
+                                    .layerBackdrop(composerBackdrop)
+                                    .background(colorScheme.surface)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
                     PullToRefresh(
                         isRefreshing = isLoadingOlder,
                         pullToRefreshState = pullToRefreshState,
@@ -845,22 +1010,27 @@ internal fun ChatDetailMiuix(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
+                                // 键盘联动（必须在 overScrollVertical 之外：pre 消费由
+                                // 最外层祖先先执行，放里面一帧都拿不到）：
+                                // 到底继续下拉 → 跟手拉起键盘；键盘在场向上滚 → 顺势收起。
+                                // 面板占位时禁用（面板与键盘互斥，手势不得抢位）。
+                                .imeOverscrollPull(
+                                    imeDragController,
+                                    imeVisible = { imeController.isImeVisibleNow() },
+                                    canScrollForward = { canScrollForward },
+                                    enabled = { composer.panel == ChatPanel.None },
+                                )
                                         .scrollEndHaptic()
                                 .overScrollVertical(),
                             // 首帧消息不被顶栏遮住；滚动时消息从顶栏下方穿过（玻璃顶栏可采样到内容）。
                             contentPadding = PaddingValues(
                                 start = 12.dp,
                                 end = 12.dp,
-                                top = (
-                                    if (topBarHeightPx > 0) {
-                                        with(androidx.compose.ui.platform.LocalDensity.current) {
-                                            topBarHeightPx.toDp()
-                                        }
-                                    } else {
-                                        contentTopPadding
-                                    }
-                                    ) + 10.dp,
-                                bottom = 10.dp,
+                                top = contentTopPadding + 10.dp,
+                                // 底部留白 = 输入栏 + 导航栏 + 间距（恒定值）：视口底在屏幕底
+                                //（冷态）/占位-导航栏（键盘/面板），三态下最后一条消息
+                                // 与输入栏顶恒距 10dp。
+                                bottom = 10.dp + navigationBarBottom + with(LocalDensity.current) { composerBarHeightPx.toDp() },
                             ),
                             overscrollEffect = null,
                         ) {
@@ -903,94 +1073,114 @@ internal fun ChatDetailMiuix(
                         }
                     }
                 }
-                Box(
-    modifier = Modifier
-        .fillMaxWidth()
-        .onSizeChanged { replyBarHeightPx = it.height },
-) {
-                AnimatedReplyBar(target = replyTarget) { target ->
-                    ReplyComposerBarMiuix(target = target, onClear = onClearReply)
-                }
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { composerBarHeightPx = it.height },
-                ) {
-                ChatInputBarMiuix(
-                    composer = composer,
-                    onSend = onSend,
-                    onEmojiClick = { onTogglePanel(ChatPanel.Emoji) },
-                    onAttachClick = { onTogglePanel(ChatPanel.Attach) },
-                    onInputFocused = onInputFocused,
-                    isGroup = chat.isGroup,
-                    imeController = imeController,
-                    inputFocusRequester = chatInputFocusRequester,
-                    onStartVoiceRecord = onStartVoiceRecord,
-                )
-                ChatPendingImageStrip(
-                    images = composer.pendingImages,
-                    onRemove = { composer.removePendingImage(it) },
-                )
-                }
             }
-        // 表情/附件面板共用一个贴底容器：切换面板时只替换内容，避免两个 AnimatedVisibility
-        // 同时进出造成高度测量竞争（输入栏/面板闪烁、跳动）。
-        AnimatedVisibility(
-            visible = composer.panel != ChatPanel.None,
+        }
+        // 输入区叠层（页面级）：压暗带 + 回复条 + 输入栏 + 面板。
+        // 底部占位层贴屏幕底（面板完全不接收 ime insets）；输入区底部 = max(ime, 面板高, 安全区)。
+        ChatComposerPanel(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = navigationBarBottom)
-                .onSizeChanged { panelHeightPx = it.height },
-            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-        ) {
-            androidx.compose.foundation.layout.Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(),
-            ) {
-                when (composer.panel) {
-                    ChatPanel.Emoji -> ChatEmojiPanelMiuix(
-                        composer = composer,
-                        onSendCustomEmoji = onSendCustomEmoji,
-                        onSendStickerPackEmoji = onSendStickerPackEmoji,
-                        onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
-                        onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                    )
-                    ChatPanel.Attach -> ChatAttachPanelMiuix(
-                        hintVisible = composer.attachHintVisible,
-                        onDismissHint = composer::dismissAttachHint,
-                        onAction = { action ->
-                            composer.closePanels()
-                            onAttachAction(action)
+                .padding(start = contentStartPadding, end = contentEndPadding),
+            replyTarget = replyTarget,
+            onContentHeightChanged = { composerBarHeightPx = it },
+            onPanelHeightChanged = { panelHeightPx = it },
+        // 预见性返回：面板内容下移+淡出；输入栏随面板一起下移。
+        panelBackProgress = { panelBackProgress.value },
+            imeInsetPx = imeInsetPx,
+                        bandColor = MiuixTheme.colorScheme.surface,
+                        reply = { target ->
+                            AnimatedReplyBar(target = target) { t ->
+                                ReplyComposerBarMiuix(target = t, onClear = onClearReply)
+                            }
                         },
-                        onCameraAction = { isVideo ->
-                            composer.closePanels()
-                            onCameraAction(isVideo)
+                        inputBar = {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                ChatInputBarMiuix(
+                                    imeDrag = imeDragController,
+                                    composer = composer,
+                                    onSend = onSend,
+                                    onEmojiClick = { onTogglePanel(ChatPanel.Emoji) },
+                                    onAttachClick = { onTogglePanel(ChatPanel.Attach) },
+                                    onInputFocused = onInputFocused,
+                                    isGroup = chat.isGroup,
+                                    imeController = imeController,
+                                    inputFocusRequester = chatInputFocusRequester,
+                                    onStartVoiceRecord = onStartVoiceRecord,
+                                )
+                                // 待发送图片预览条：选图后先暂存，发送时与文字合成一条消息。
+                                ChatPendingImageStrip(
+                                    images = composer.pendingImages,
+                                    onRemove = { composer.removePendingImage(it) },
+                                )
+                            }
                         },
-                    )
-                    ChatPanel.None -> Unit
-                }
-            }
-        }
-        val navBottomForPanel = WindowInsets.navigationBars.asPaddingValues()
-            .calculateBottomPadding()
-        val panelBottomInset = with(LocalDensity.current) {
-            panelHeightPx.toDp()
-        } + navBottomForPanel
-        val effectiveBottomInset = androidx.compose.runtime.derivedStateOf {
-            maxOf(keyboardHeightState.value, panelBottomInset)
-        }
+                        panel = {
+                            // 表情/附件面板：输入栏下方的“键盘位”面板。
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                AnimatedVisibility(
+                                    visible = composer.panel == ChatPanel.Emoji,
+                                    // 面板层不接收 ime insets（新架构），动画不会与键盘跳变打架。
+                                    enter = expandVertically(
+                                        animationSpec = folmeSpring<IntSize>(damping = 1f, response = 0.35f),
+                                        expandFrom = Alignment.Bottom,
+                                    ) + fadeIn(animationSpec = tween(200)),
+                                    exit = shrinkVertically(
+                                        animationSpec = folmeSpring<IntSize>(damping = 1f, response = 0.35f),
+                                        shrinkTowards = Alignment.Bottom,
+                                    ) + fadeOut(animationSpec = tween(200)),
+                                ) {
+                                    ChatEmojiPanelMiuix(
+                                        composer = composer,
+                                        onSendCustomEmoji = onSendCustomEmoji,
+                                        onSendStickerPackEmoji = onSendStickerPackEmoji,
+                                        // 与点击 Unicode emoji 一致：表情文字插入输入框，发送时按普通文本发出。
+                                        onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
+                                        onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
+                                        // 面板高度 = 打开瞬间的快照（= 输入框所在键盘顶，面板顶与输入框严丝合缝）；
+            // 快照 0（冷开）回退 280dp 下限。
+            imeHeight = with(composerDensity) { panelImeSnapshotPx.toDp() },
+                                    )
+                                }
+                                // 附件面板：输入栏下方就地展开（不加额外背景容器，直接铺在页面背景上）。
+                                AnimatedVisibility(
+                                    visible = composer.panel == ChatPanel.Attach,
+                                    // 开合同表情面板（folmeSpring，与回复条同款弹簧）。
+                                    enter = expandVertically(
+                                        animationSpec = folmeSpring<IntSize>(damping = 1f, response = 0.35f),
+                                        expandFrom = Alignment.Bottom,
+                                    ) + fadeIn(animationSpec = tween(200)),
+                                    exit = shrinkVertically(
+                                        animationSpec = folmeSpring<IntSize>(damping = 1f, response = 0.35f),
+                                        shrinkTowards = Alignment.Bottom,
+                                    ) + fadeOut(animationSpec = tween(200)),
+                                ) {
+                                    ChatAttachPanelMiuix(
+                                        hintVisible = composer.attachHintVisible,
+                                        onDismissHint = composer::dismissAttachHint,
+                                        onAction = { action ->
+                                            composer.closePanels()
+                                            onAttachAction(action)
+                                        },
+                                        onCameraAction = { isVideo ->
+                                            composer.closePanels()
+                                            onCameraAction(isVideo)
+                                        },
+                                        // 与表情面板同一快照：面板高度 = 打开瞬间键盘位。
+                                        imeHeight = with(composerDensity) { panelImeSnapshotPx.toDp() },
+                                    )
+                                }
+                            }
+                        },
+        )
         ChatFloatingActionsMiuix(
             // 只按状态抑制：不要用 System.currentTimeMillis() 在组合里做判断，
             // 否则“最近自己消息”窗口过去后没有状态变化触发重组，按钮会一直不出现。
             bottomButtonVisible = autoFollow.bottomButtonVisible,
             jumpVisible = hasJumpTargets,
             newMessageCount = autoFollow.newMessagesBelowCount,
-            bottomOffsetPx = composerBarHeightPx + replyBarHeightPx,
-            keyboardBottomInset = effectiveBottomInset,
+            bottomOffsetPx = composerBarHeightPx,
+            bottomInsetPx = occupantPx,
             onJumpEvent = {
                 // 从最新一条（@我 或 msgBox 事件）开始，逐条向更早遍历。
                 val target = jumpTargets.getOrNull(jumpTargets.lastIndex - jumpCursor)
@@ -2375,10 +2565,11 @@ private fun SystemMessageMiuix(text: String) {
     }
 }
 
-/** 输入栏：+ / 关闭附件面板、圆角输入框、表情、空态麦克风 / 非空发送按钮。 */
+/** 输入栏（与顶栏区块统一的玻璃样式）：语音 / 圆角输入框（玻璃）/ 表情 / + 或发送。 */
 @Composable
 private fun ChatInputBarMiuix(
     composer: ChatComposerState,
+    imeDrag: ImeInsetDragController,
     onSend: (String) -> Unit,
     onEmojiClick: () -> Unit,
     onAttachClick: () -> Unit,
@@ -2391,8 +2582,16 @@ private fun ChatInputBarMiuix(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    // 输入框聚焦态：down 重请求键盘的门槛（仅「已聚焦但键盘被系统收起」才请求）。
+    var inputFocused by remember { mutableStateOf(false) }
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
+    // 玻璃输入框/按钮是输入区默认形态（不随设置里的顶栏风格开关变化）：
+    // 有消息列表采样源就是玻璃；关闭模糊/无 runtime shader 时组件自动回退纯色填充。
+    val glassBackdrop = LocalChatComposerBackdrop.current
+    val glassMode = glassBackdrop != null
+    val buttonMaterial = GlassTopAppBarDefaults.buttonMaterial()
+    val buttonStroke = GlassTopAppBarDefaults.buttonStroke()
     // 固定行高：按布局行数决定输入框高度（1/2/3/4 行各自固定），不随中英文字形高度变化。
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
@@ -2420,40 +2619,65 @@ private fun ChatInputBarMiuix(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 左侧：语音按钮（与 QQ/TIM 一致：语音在左、加号在右）。
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onStartVoiceRecord),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = MiuixIcons.Symbol.Mic.toImageVector(),
-                contentDescription = stringResource(R.string.chat_voice),
-                tint = colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.size(22.dp),
-            )
+        // 左侧：语音按钮（与 QQ/TIM 一致：语音在左、加号在右），顶栏同款玻璃圆钮。
+        if (glassMode) {
+            GlassIconButton(
+                onClick = onStartVoiceRecord,
+                backdrop = glassBackdrop,
+                size = 44.dp,
+                inheritTopBarMaterial = false,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Mic.toImageVector(),
+                    contentDescription = stringResource(R.string.chat_voice),
+                    tint = colorScheme.onSurface,
+                )
+            }
+        } else {
+            IconButton(onClick = onStartVoiceRecord, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Mic.toImageVector(),
+                    contentDescription = stringResource(R.string.chat_voice),
+                    tint = colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(42.dp + ((lineCount.coerceIn(1, 4) - 1) * 20).dp)
-                // 点击输入框区域（即使已聚焦但键盘被系统收起）重新请求键盘：不消费事件。
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        if (!imeController.isImeVisibleNow()) {
-                            imeController.requestShow("click")
-                        }
-                    }
-                }
-                .clip(RoundedCornerShape(22.dp))
-                .background(colorScheme.surfaceContainerHigh)
+                .height(46.dp + ((lineCount.coerceIn(1, 4) - 1) * 20).dp)
+                // 胶囊上垂直拖动 = 跟手拉起/收起键盘（按钮按压/文本框拖选先消费，不误触发）；
+                // 面板占位时禁用（面板与键盘互斥，手势不得抢位）。
+                .imeDragGestures(
+                    imeDrag,
+                    enabled = { composer.panel == ChatPanel.None },
+                )
+                // 玻璃模式：顶栏按钮同款材质/描边的玻璃面板；否则不透明 surfaceContainerHigh。
+                // 两种模式的圆角一致（22dp），切换顶栏风格时布局不跳动。
+                .then(
+                    if (glassMode) {
+                        Modifier.glassPanel(
+                            backdrop = glassBackdrop,
+                            shape = GlassShape(22.dp),
+                            material = buttonMaterial,
+                            stroke = buttonStroke,
+                            shadow = GlassShadows.Regular,
+                            shading = false,
+                            fallback = Modifier
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(colorScheme.surfaceContainerHigh),
+                        )
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(colorScheme.surfaceContainerHigh)
+                    },
+                )
                 .padding(start = 14.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2475,6 +2699,36 @@ private fun ChatInputBarMiuix(
                 modifier = Modifier
                     .weight(1f)
                     .padding(vertical = 10.dp)
+                    // 「已聚焦但键盘被系统收起」时按下重新请求键盘。
+                    // 只在已聚焦时请求：未聚焦的按住（拖动/长按）不该在 down 就拉起
+                    // 无聚焦键盘（IME 闪现的来源），普通 tap 走 tap→focus→show 阶梯。
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            // 按下即【静默】聚焦：IME 服务的编辑器前提，但按住不弹键盘。
+                            if (!inputFocused) {
+                                imeController.requestFocusSilently {
+                                    inputFocusRequester?.requestFocus()
+                                }
+                            }
+                            // 等抬起：被拖动手势消费 = 已被接管（什么都不做）；
+                            // 未消费的自然抬起 = 纯 tap → 显式拉起键盘。
+                            var isTap = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) break
+                                if (!change.pressed) {
+                                    isTap = !change.isConsumed
+                                    break
+                                }
+                                if (change.isConsumed) break
+                            }
+                            if (isTap && !imeController.isImeVisibleNow()) {
+                                imeController.requestShow("tap")
+                            }
+                        }
+                    }
                     .then(
                         if (inputFocusRequester != null) {
                             Modifier.focusRequester(inputFocusRequester)
@@ -2483,6 +2737,7 @@ private fun ChatInputBarMiuix(
                         },
                     )
                     .onFocusChanged { focusState ->
+                        inputFocused = focusState.isFocused
                         if (focusState.isFocused) {
                             onInputFocused()
                             imeController.onInputFocusGained()
@@ -2525,35 +2780,53 @@ private fun ChatInputBarMiuix(
             }
         }
         // 右侧操作位固定占位（空态加号菜单 / 附件面板关闭 / 有文本发送），
-        // 保证输入框宽度和输入栏高度不随文本变化。
+        // 保证输入框宽度和输入栏高度不随文本变化。玻璃模式 + / 关闭用顶栏同款玻璃圆钮。
         when {
-            attachOpen -> Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onAttachClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
-                    contentDescription = stringResource(R.string.chat_input_close),
-                    tint = colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(24.dp),
-                )
+            attachOpen -> if (glassMode) {
+                GlassIconButton(
+                    onClick = onAttachClick,
+                    backdrop = glassBackdrop,
+                    size = 44.dp,
+                    inheritTopBarMaterial = false,
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                        contentDescription = stringResource(R.string.chat_input_close),
+                        tint = colorScheme.onSurface,
+                    )
+                }
+            } else {
+                IconButton(onClick = onAttachClick, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                        contentDescription = stringResource(R.string.chat_input_close),
+                        tint = colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
-            composer.text.isEmpty() && composer.pendingImages.isEmpty() -> Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onAttachClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Symbol.AddCircle.toImageVector(),
-                    contentDescription = stringResource(R.string.chat_more_actions),
-                    tint = colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(26.dp),
-                )
+            composer.text.isEmpty() && composer.pendingImages.isEmpty() -> if (glassMode) {
+                GlassIconButton(
+                    onClick = onAttachClick,
+                    backdrop = glassBackdrop,
+                    size = 44.dp,
+                    inheritTopBarMaterial = false,
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.AddCircle.toImageVector(),
+                        contentDescription = stringResource(R.string.chat_more_actions),
+                        tint = colorScheme.onSurface,
+                    )
+                }
+            } else {
+                IconButton(onClick = onAttachClick, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.AddCircle.toImageVector(),
+                        contentDescription = stringResource(R.string.chat_more_actions),
+                        tint = colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
             else -> Box(
                 modifier = Modifier
@@ -3001,7 +3274,7 @@ private fun ChatFloatingActionsMiuix(
     jumpVisible: Boolean,
     newMessageCount: Int,
     bottomOffsetPx: Int,
-    keyboardBottomInset: State<Dp>,
+    bottomInsetPx: () -> Int,
     onJumpEvent: () -> Unit,
     onBackToBottom: () -> Unit,
     modifier: Modifier = Modifier,
@@ -3022,8 +3295,8 @@ private fun ChatFloatingActionsMiuix(
         modifier = modifier
             .padding(end = margin)
             .offset {
-                val bottomInset = maxOf(keyboardBottomInset.value, navBottomDp)
-                IntOffset(0, -(bottomOffsetPx + bottomInset.roundToPx() + marginPx))
+                // 底部 = 输入栏高度 + 「键盘位」占位 max(ime, 面板, nav)（三态互换连续，永不叠加）。
+                IntOffset(0, -(bottomOffsetPx + bottomInsetPx() + marginPx))
             }
             .size(width = fabSize, height = fabSize * 2 + gap),
         contentAlignment = Alignment.BottomEnd,

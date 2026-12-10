@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
@@ -112,8 +116,12 @@ internal enum class ChatEmojiPanelTab(val labelRes: Int) {
     Stickers(R.string.emoji_tab_stickers),
 }
 
-/** 表情面板高度（约 320dp，键盘高度量级）。 */
-internal val ChatEmojiPanelHeight = 320.dp
+/**
+ * 表情面板高度下限：只在 IME 过矮（小屏 / 单手键盘）时兜底，保证面板放得下；
+ * 必须低于常规 IME 高度（实测本机 ~300dp），否则面板压过键盘高度、互换「键盘位」时会跳变。
+ * 正常情况下面板高度跟随最近一次 IME 高度（见 [ChatEmojiPanelMaterial.imeHeight]）。
+ */
+internal val ChatEmojiPanelHeight = 280.dp
 
 /** 表情包底部入口索引（「最近」已按需求移除，只保留收藏 / 全部表情包）。 */
 private const val STICKER_TAB_FAVORITES = 0
@@ -337,6 +345,9 @@ internal fun ChatEmojiPanelMaterial(
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { _, _ -> },
     onSendSuperEmoji: (SuperEmojiItem) -> Unit = {},
     onSendSystemFace: (SystemFaceItem) -> Unit = {},
+    // 最近一次 IME 的高度（0 = 未知，回退固定高度）：面板与键盘同高，
+    // 面板↔键盘互换「键盘位」时输入栏位置全程不变，不会跳变。
+    imeHeight: Dp = 0.dp,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -388,8 +399,9 @@ internal fun ChatEmojiPanelMaterial(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
-            .height(ChatEmojiPanelHeight),
+            // 顶部不padding：面板直接贴住输入栏（旧 8dp 顶部缝是「输入栏-面板空隙」的来源）。
+            // 高度 = max(IME 高度, 下限)：与键盘位同高互换，min 保证小屏幕放得下。
+            .height(maxOf(imeHeight, ChatEmojiPanelHeight)),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         color = colorScheme.surfaceContainerLow,
         contentColor = colorScheme.onSurface,
@@ -397,7 +409,10 @@ internal fun ChatEmojiPanelMaterial(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 10.dp, bottom = 8.dp),
+                // 网格铺满整个面板（含导航栏区域）。底部不整体 margin：
+                // 表情页由网格自身底部 contentPadding（表情最底下的 space）撑住手势条；
+                // 表情包页有自己的分类层（收藏/全部），单独补底部 margin。
+                .padding(top = 10.dp),
         ) {
             EmojiTabRowMaterial(
                 selected = tab,
@@ -427,7 +442,10 @@ internal fun ChatEmojiPanelMaterial(
                     onSendStickerPackEmoji = onSendStickerPackEmoji,
                     onMoveFavoriteToTop = onMoveFavoriteToTop,
                     onDeleteFavorite = onDeleteFavorite,
-                    modifier = Modifier.weight(1f),
+                    // 底部有「收藏 / 全部」分类层：补 margin（含手势条安全区）托住分类 tab。
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                 )
 
             }
@@ -484,7 +502,14 @@ internal fun EmojiGridMaterial(
     LazyVerticalGrid(
         columns = GridCells.Fixed(8),
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        contentPadding = PaddingValues(
+            start = 10.dp,
+            end = 10.dp,
+            top = 2.dp,
+            // 表情最底下的 space：只撑导航栏高度（不加额外间距）——
+            // 网格铺到面板底，最后一行表情能滚到手势条上方。
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        ),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1120,6 +1145,8 @@ internal fun ChatEmojiPanelMiuix(
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { _, _ -> },
     onSendSuperEmoji: (SuperEmojiItem) -> Unit = {},
     onSendSystemFace: (SystemFaceItem) -> Unit = {},
+    // 最近一次 IME 的高度（0 = 未知，回退固定高度）：面板与键盘同高（键盘位无缝互换）。
+    imeHeight: Dp = 0.dp,
 ) {
     var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Stickers) }
     val tabs = ChatEmojiPanelTab.entries.map { stringResource(it.labelRes) }
@@ -1172,8 +1199,9 @@ internal fun ChatEmojiPanelMiuix(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
-            .height(ChatEmojiPanelHeight)
+            // 顶部不padding：面板直接贴住输入栏；高度 = max(IME 高度, 下限)——
+            // 与键盘位同高互换，min 保证小屏幕放得下；内容底部避开手势条。
+            .height(maxOf(imeHeight, ChatEmojiPanelHeight))
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(colorScheme.surface),
     ) {
@@ -1184,7 +1212,10 @@ internal fun ChatEmojiPanelMiuix(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 10.dp, bottom = 8.dp),
+                // 网格铺满整个面板（含导航栏区域）。底部不整体 margin：
+                // 表情页由网格自身底部 contentPadding（表情最底下的 space）撑住手势条；
+                // 表情包页有自己的分类层（收藏/全部），单独补底部 margin。
+                .padding(top = 10.dp),
         ) {
             if (panelBackdrop != null) {
                 // backdrop 可用（模糊开启 + 设备支持 runtime shader）→ miuix-glass 分段玻璃 Tab。
@@ -1230,7 +1261,10 @@ internal fun ChatEmojiPanelMiuix(
                     onMoveFavoriteToTop = onMoveFavoriteToTop,
                     onDeleteFavorite = onDeleteFavorite,
                     backdrop = panelBackdrop,
-                    modifier = Modifier.weight(1f),
+                    // 底部有「收藏 / 全部」分类层：补 margin（含手势条安全区）托住分类 tab。
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                 )
             }
         }
@@ -1426,7 +1460,14 @@ internal fun EmojiGridMiuix(
     LazyVerticalGrid(
         columns = GridCells.Fixed(8),
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        contentPadding = PaddingValues(
+            start = 10.dp,
+            end = 10.dp,
+            top = 2.dp,
+            // 表情最底下的 space：只撑导航栏高度（不加额外间距）——
+            // 网格铺到面板底，最后一行表情能滚到手势条上方。
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        ),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

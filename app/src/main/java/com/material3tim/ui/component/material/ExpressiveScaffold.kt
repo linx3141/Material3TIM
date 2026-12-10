@@ -40,6 +40,12 @@ fun ExpressiveScaffold(
     )
 }
 
+/**
+ * M3E 顶栏配色：默认与 Scaffold 容器同色（surfaceContainer）。
+ *
+ * 必须是**不透明**的：Scaffold 把 topBar 叠在内容之上，透明顶栏会让下方滚动的内容
+ * 从标题/头像之间穿过去。需要别的底色时显式传 containerColor。
+ */
 @Composable
 fun expressiveTopAppBarColors(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,

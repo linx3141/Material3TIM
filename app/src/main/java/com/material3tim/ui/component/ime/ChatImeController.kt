@@ -72,9 +72,24 @@ class ChatImeController(private val context: Context) {
         log("chatChanged")
     }
 
+    /** 静默聚焦挂起：按下/拖动场景聚焦但不弹键盘（键盘由 tap 或手势 show 显式拉起）。 */
+    private var silentFocusPending = false
+
+    /** 聚焦但不触发 show 阶梯：输入框「按下即聚焦」（IME 服务的前提）但按住不弹键盘。 */
+    fun requestFocusSilently(requestFocus: () -> Unit) {
+        silentFocusPending = true
+        requestFocus()
+    }
+
     /** 焦点进入输入框：按 show 阶梯请求 IME，并启动延迟重绑/兜底/恢复（均单次）。 */
     fun onInputFocusGained() {
         inputFocused = true
+        if (silentFocusPending) {
+            silentFocusPending = false
+            state = State.FOCUSED
+            log("focusGained", "silent")
+            return
+        }
         if (isImeVisible()) {
             state = State.VISIBLE
             log("focusGained", "already-visible")
@@ -104,6 +119,29 @@ class ChatImeController(private val context: Context) {
             return
         }
         showLadder(reason)
+    }
+
+    /**
+     * 拖动手势（inset 控制权）把 IME 从 inset 层拉起后的补服务：IME 视觉已在场，
+     * [onInputFocusGained] 的 already-visible 早退不会建立 InputConnection
+     *（Gboard 会退化成英文键盘且输入框无光标），这里强制补 showSoftInput +
+     * restartInput 一次（与首次焦点重绑同款机制）。
+     */
+    fun serveAfterInsetVisible() {
+        val target = view ?: return
+        // 已在场且编辑器已聚焦（inputFocused）：InputConnection 服务还在，
+        // 再跑 showSoftInput + restartInput 会把键盘重绘一遍（观感 = 重新拉起）。
+        if (isImeVisible() && inputFocused) {
+            state = State.VISIBLE
+            log("serve-after-drag", "skipped-served")
+            return
+        }
+        state = State.SHOW_REQUESTED
+        runCatching { imm?.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT) }
+        runCatching { imm?.restartInput(target) }
+        runCatching { imm?.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT) }
+        state = State.VISIBLE
+        log("serve-after-drag")
     }
 
     /** 只收起 IME；clearFocus 由调用方负责。 */
@@ -210,7 +248,12 @@ class ChatImeController(private val context: Context) {
     private fun isImeVisible(): Boolean {
         val target = view ?: return false
         return runCatching {
-            ViewCompat.getRootWindowInsets(target)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            val insets = ViewCompat.getRootWindowInsets(target) ?: return false
+            // 宿主窗口的 ime 可见标志会说谎（insets 已回落到 0 仍返回 true，导致
+            // requestShow 被 skipped-visible 跳过、键盘永远弹不出来）——以真实
+            // inset 高度做第二道校验：本宿主上 inset > 0 才是键盘真在场。
+            insets.isVisible(WindowInsetsCompat.Type.ime()) &&
+                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0
         }.getOrDefault(false)
     }
 

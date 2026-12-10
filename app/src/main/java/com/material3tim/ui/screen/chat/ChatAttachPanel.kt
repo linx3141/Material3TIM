@@ -7,6 +7,7 @@ import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.DisposableEffect
@@ -21,11 +22,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -164,6 +170,9 @@ internal fun ChatAttachPanelMaterial(
     onDismissHint: () -> Unit,
     onAction: (ChatAttachAction) -> Unit,
     onCameraAction: (Boolean) -> Unit = {},
+    // 最近一次 IME 的高度（0 = 未知，回退固定下限）：与表情面板/键盘同高，
+    // 面板↔键盘互换「键盘位」时输入栏位置全程不变（与 ChatEmojiPanel 同一机制）。
+    imeHeight: Dp = 0.dp,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
@@ -172,14 +181,26 @@ internal fun ChatAttachPanelMaterial(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp),
+            // 高度 = max(IME 高度, 下限)：与表情面板/键盘位同高互换（顶部不 padding，
+            // 面板直接贴住输入栏）。高度恒定后键盘位占位不再随内容变化。
+            .height(maxOf(imeHeight, ChatEmojiPanelHeight)),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 22.dp),
+                .fillMaxSize()
+                // 提示条显示时内容可能超过面板高度（280dp 下限 < 内容 + hint），
+                // 面板高度恒定所以内容改为可滚动（与表情面板网格同构）。
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 24.dp,
+                    // 底部 space = 导航栏高度（与表情面板网格 contentPadding 同款）：
+                    // 内容不沉入手势条区域。
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
         ) {
             ChatAttachRows.forEachIndexed { index, rowActions ->
                 if (index > 0) Spacer(Modifier.height(24.dp))
@@ -346,6 +367,8 @@ internal fun ChatAttachPanelMiuix(
     onDismissHint: () -> Unit,
     onAction: (ChatAttachAction) -> Unit,
     onCameraAction: (Boolean) -> Unit = {},
+    // 最近一次 IME 的高度（0 = 未知，回退固定下限）：与表情面板/键盘同高（同一机制）。
+    imeHeight: Dp = 0.dp,
 ) {
     // 相机单击：弹出「拍照 / 录像」气泡菜单（交给根级 GlassMenuHost 的 GlassPopup）。
     var cameraMenuVisible by remember { mutableStateOf(false) }
@@ -369,7 +392,15 @@ internal fun ChatAttachPanelMiuix(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            // 高度 = max(IME 高度, 下限)：与表情面板/键盘位同高互换；顶部贴住输入栏
+            //（不padding）。底部 space 含导航栏高度，内容不沉入手势条区域。
+            .height(maxOf(imeHeight, ChatEmojiPanelHeight))
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = 10.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
     ) {
         HorizontalPager(
             state = pagerState,

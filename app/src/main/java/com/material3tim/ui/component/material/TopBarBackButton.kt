@@ -18,12 +18,9 @@ fun TopBarBackButton(
     contentDescription: String? = null,
 ) {
     IconButton(
-        modifier = modifier.padding(horizontal = 10.dp),
+        // 无圆形背景、无左侧 padding：按钮贴住顶栏内容左缘（用户要求去掉圆形背景并向左移）。
+        modifier = modifier.padding(end = 10.dp),
         onClick = onClick,
-        colors = IconButtonDefaults.iconButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
