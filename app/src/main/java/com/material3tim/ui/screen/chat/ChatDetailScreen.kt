@@ -1228,6 +1228,17 @@ private fun ChatDetailContent(
         }
     }
 
+    // 头像长按菜单「发送消息」：群成员 → 打开与其的私聊；私聊会话沿用当前会话。
+    val onStartPrivateChat: (ChatMessage) -> Unit = { message ->
+        val uid = message.senderUid
+        when {
+            message.isMe -> Unit
+            chat.dataLineKind != 0 -> Unit
+            chat.isGroup && uid.isNotBlank() -> navigator.push(Route.ChatDetail("tim_1_$uid"))
+            else -> navigator.push(Route.ChatDetail(chat.id))
+        }
+    }
+
     // 长按菜单 - 删除消息
     val onDeleteMessage: (ChatMessage) -> Unit = { message ->
         val msgId = message.chatRecordMsgId
@@ -1441,14 +1452,48 @@ private fun ChatDetailContent(
             }
         }
     }
-    // 长按「at对方」：把 @昵称 追加到输入框（不清空草稿），走现有 @ 元素发送逻辑。
+    // 长按「at对方」：插入 @群名片（与输入框 @ 面板同源）；按光标位置插入，不清空草稿。
     val onAtSender: (ChatMessage) -> Unit = { message ->
-        val name = message.senderName.ifBlank {
+        val fallbackName = message.senderName.ifBlank {
             message.senderUin.ifBlank { "对方" }
         }
-        composer.selectAts(
-            listOf(AtTarget(display = "@$name", uid = message.senderUid)),
-        )
+        val atTargetOf: (ChatMember?) -> AtTarget = { member ->
+            AtTarget(
+                display = "@${member?.name?.takeIf { it.isNotBlank() } ?: fallbackName}",
+                uid = member?.uid?.ifBlank { member.uin } ?: message.senderUid,
+            )
+        }
+        val matchMember: (List<ChatMember>) -> ChatMember? = { members ->
+            members.firstOrNull { member ->
+                (message.senderUid.isNotBlank() && member.uid == message.senderUid) ||
+                    (message.senderUin.isNotBlank() && member.uin == message.senderUin)
+            }
+        }
+        if (!chat.isGroup) {
+            composer.selectAts(listOf(atTargetOf(null)))
+        } else {
+            val known = matchMember(atMembers)
+            if (known != null) {
+                composer.selectAts(listOf(atTargetOf(known)))
+            } else {
+                // 成员列表还没加载（@ 面板按需加载）：先补拉一次，拿到群名片再插入。
+                scope.launch {
+                    atMembersLoading = true
+                    atMembersFailed = false
+                    val loaded = withContext(Dispatchers.IO) {
+                        runCatching { AppDataSources.chatSource?.loadGroupMembers(chat.id) }.getOrNull()
+                    }
+                    if (loaded != null) {
+                        atMembers = loaded
+                        atMembersFailed = false
+                    } else {
+                        atMembersFailed = true
+                    }
+                    atMembersLoading = false
+                    composer.selectAts(listOf(atTargetOf(matchMember(loaded.orEmpty()))))
+                }
+            }
+        }
     }
     // 语音：拉起系统录音机（bridge 负责录完转 silk 并发送）；简单防抖，避免重复拉起/在途提示。
     var voiceRecordRequesting by remember { mutableStateOf(false) }
@@ -1930,6 +1975,7 @@ private fun ChatDetailContent(
             onOpenInfo = onOpenInfo,
             onSend = onSend,
             onAvatarClick = onAvatarClick,
+            onStartPrivateChat = onStartPrivateChat,
             onArkGroupNoticeClick = onArkGroupNoticeClick,
             onAtSender = onAtSender,
             onAddToFavorite = onAddToFavorite,
@@ -1993,6 +2039,7 @@ private fun ChatDetailContent(
             onOpenInfo = onOpenInfo,
             onSend = onSend,
             onAvatarClick = onAvatarClick,
+            onStartPrivateChat = onStartPrivateChat,
             onArkGroupNoticeClick = onArkGroupNoticeClick,
             onAtSender = onAtSender,
             onAddToFavorite = onAddToFavorite,

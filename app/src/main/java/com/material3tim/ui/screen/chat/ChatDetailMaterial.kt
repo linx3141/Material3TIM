@@ -279,6 +279,7 @@ internal fun ChatDetailMaterial(
     onAtSender: (ChatMessage) -> Unit = {},
     onAddToFavorite: (ChatMessage) -> Unit = {},
     onStartVoiceRecord: () -> Unit = {},
+    onStartPrivateChat: (ChatMessage) -> Unit = {},
     initialMessagesLoaded: Boolean = true,
     imeController: ChatImeController,
     listState: LazyListState,
@@ -588,6 +589,17 @@ internal fun ChatDetailMaterial(
             }
         },
         LocalMessageSelection provides selectionState,
+        LocalAvatarMenuAction provides { action, avatarMessage ->
+            when (action) {
+                AvatarMenuAction.SEND_MESSAGE -> onStartPrivateChat(avatarMessage)
+                AvatarMenuAction.MENTION -> {
+                    onAtSender(avatarMessage)
+                    runCatching { chatInputFocusRequester.requestFocus() }
+                    imeController.requestShow("avatar-at")
+                }
+                AvatarMenuAction.VIEW_PROFILE -> onAvatarClick(avatarMessage)
+            }
+        },
     ) {
     ExpressiveScaffold(
         topBar = {
@@ -1050,6 +1062,7 @@ private fun MessageRowMaterial(
                 message = message,
                 group = group,
                 trailing = false,
+                canMention = isGroupChat && canGroupAtSender && !message.isMe,
                 onAvatarClick = onAvatarClick,
             )
         }
@@ -1174,6 +1187,7 @@ private fun MessageRowMaterial(
                 message = message,
                 group = group,
                 trailing = true,
+                canMention = isGroupChat && canGroupAtSender && !message.isMe,
                 onAvatarClick = onAvatarClick,
             )
         }
@@ -1244,6 +1258,7 @@ private fun ChatAvatarSlotMaterial(
     message: ChatMessage,
     group: ChatBubbleGroup,
     trailing: Boolean,
+    canMention: Boolean = false,
     onAvatarClick: (ChatMessage) -> Unit = {},
 ) {
     val sidePadding = if (trailing) Modifier.padding(start = 8.dp) else Modifier.padding(end = 8.dp)
@@ -1255,18 +1270,22 @@ private fun ChatAvatarSlotMaterial(
         val dataLineKind = LocalChatDataLineKind.current
         val avatarModifier = sidePadding
             .padding(bottom = if (hasMeta) ChatAvatarMetaLift else 0.dp)
-            .then(
-                if (avatarClickable) {
-                    Modifier.clickable { onAvatarClick(message) }
-                } else {
-                    Modifier
-                },
-            )
+        val avatarClickModifier = if (avatarClickable) {
+            Modifier.clickable { onAvatarClick(message) }
+        } else {
+            Modifier
+        }
+        // 头像长按：发送消息 / @ / 查看资料。
+        ChatAvatarMenuHost(
+            message = message,
+            canMention = canMention,
+            modifier = avatarModifier,
+        ) {
         // 设备会话里对方（我的手机/电脑/平板）发来的消息：头像用固定设备图标，而不是首字渐变。
         if (dataLineKind != 0 && !message.isMe) {
             DataLineAvatar(
                 kind = dataLineKind,
-                modifier = avatarModifier,
+                modifier = avatarClickModifier,
                 size = 36.dp,
             )
         } else {
@@ -1282,8 +1301,9 @@ private fun ChatAvatarSlotMaterial(
                 seed = message.senderSeed,
                 size = 36.dp,
                 avatarPath = message.senderAvatarPath ?: selfAvatarFallback,
-                modifier = avatarModifier,
+                modifier = avatarClickModifier,
             )
+        }
         }
     } else {
         Spacer(modifier = sidePadding.then(Modifier.size(36.dp)))
@@ -2303,13 +2323,13 @@ private fun ChatInputBarMaterial(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
-                    value = composer.text,
+                    value = composer.textValue,
                     onValueChange = { newValue ->
                         // 输入 @ 唤起成员面板前先收起键盘：避免 ModalBottomSheet Dialog
                         // 抢焦点时 IME 闪烁（M3E），同时修复 Miuix overlay 不关键盘的问题。
                         val willOpenAt = isGroup &&
-                            (newValue.endsWith("@") || newValue.endsWith("＠")) &&
-                            newValue.length > composer.text.length
+                            (newValue.text.endsWith("@") || newValue.text.endsWith("＠")) &&
+                            newValue.text.length > composer.text.length
                         if (willOpenAt) {
                             // 保留 hide；同时清焦点——只 hide 不清焦点会进入
                             // 「focused 但 IME 已关」坏状态（系统 HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR），
@@ -2318,7 +2338,7 @@ private fun ChatInputBarMaterial(
                             focusManager.clearFocus()
                             imeController.hideIme("panel")
                         }
-                        composer.onAtTextChanged(composer.text, newValue, isGroup)
+                        composer.onValueChange(newValue, isGroup)
                     },
                     modifier = Modifier
                         .weight(1f)

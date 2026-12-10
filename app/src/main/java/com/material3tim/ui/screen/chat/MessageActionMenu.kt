@@ -31,6 +31,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntOffset
@@ -241,6 +242,15 @@ private fun MaterialBubbleMenu(
     onDismiss: () -> Unit,
     onAction: (MessageMenuAction) -> Unit,
 ) {
+    // M3E 的 Popup 会抢焦点导致 IME 收起；弹出菜单后把键盘重新拉起（与 Miuix 行为一致）。
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(show) {
+        if (show) {
+            withFrameNanos { }
+            withFrameNanos { }
+            keyboard?.show()
+        }
+    }
     OffsetAnchoredExpressiveMenu(
         expanded = show,
         onDismissRequest = onDismiss,

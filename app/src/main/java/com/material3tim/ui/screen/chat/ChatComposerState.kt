@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.material3tim.data.model.PendingImage
 import com.material3tim.data.source.AtTarget
 
@@ -30,8 +32,16 @@ internal class ChatComposerState(
     attachHintVisible: Boolean = true,
     pendingImages: List<PendingImage> = emptyList(),
 ) {
-    var text: String by mutableStateOf(text)
+    /** 输入框值（含光标/选区）：@ 插入按当前光标位置进行。 */
+    var textValue: TextFieldValue by mutableStateOf(TextFieldValue(text))
         private set
+
+    val text: String
+        get() = textValue.text
+
+    private fun setText(newText: String, cursor: Int = newText.length) {
+        textValue = TextFieldValue(newText, TextRange(cursor.coerceIn(0, newText.length)))
+    }
 
     var panel: ChatPanel by mutableStateOf(panel)
         private set
@@ -67,15 +77,17 @@ internal class ChatComposerState(
         get() = panel != ChatPanel.None
 
     fun onTextChange(value: String) {
-        text = value
+        setText(value)
     }
 
     /**
-     * 输入框内容变化：群聊里输入以「@」结尾时打开成员选择面板，删除「@」/离开群聊时收起。
+     * 输入框内容变化（含光标）：群聊里输入以「@」结尾时打开成员选择面板，删除「@」/离开群聊时收起。
      * 手动清空输入文字时一并清空已选的 @ 目标，避免发出"空文本带 @"。
      */
-    fun onAtTextChanged(oldValue: String, newValue: String, isGroup: Boolean) {
-        text = newValue
+    fun onValueChange(value: TextFieldValue, isGroup: Boolean) {
+        val oldValue = textValue.text
+        val newValue = value.text
+        textValue = value
         if (!isGroup) {
             atPickerOpen = false
             return
@@ -103,9 +115,17 @@ internal class ChatComposerState(
      */
     fun selectAt(target: AtTarget) {
         val insertion = target.display + " "
-        text = when {
-            text.endsWith("@") || text.endsWith("＠") -> text.dropLast(1) + insertion
-            else -> text + insertion
+        val current = text
+        val cursor = textValue.selection.end.coerceIn(0, current.length)
+        val endsWithAt = cursor == current.length &&
+            (current.endsWith("@") || current.endsWith("＠"))
+        if (endsWithAt) {
+            setText(current.dropLast(1) + insertion)
+        } else {
+            setText(
+                current.substring(0, cursor) + insertion + current.substring(cursor),
+                cursor + insertion.length,
+            )
         }
         atTargets = atTargets + target
         atPickerOpen = false
@@ -118,11 +138,19 @@ internal class ChatComposerState(
     fun selectAts(targets: List<AtTarget>) {
         atPickerOpen = false
         if (targets.isEmpty()) return
-        val base = when {
-            text.endsWith("@") || text.endsWith("＠") -> text.dropLast(1)
-            else -> text
+        val insertion = targets.joinToString(separator = "") { it.display + " " }
+        val current = text
+        val cursor = textValue.selection.end.coerceIn(0, current.length)
+        val endsWithAt = cursor == current.length &&
+            (current.endsWith("@") || current.endsWith("＠"))
+        if (endsWithAt) {
+            setText(current.dropLast(1) + insertion)
+        } else {
+            setText(
+                current.substring(0, cursor) + insertion + current.substring(cursor),
+                cursor + insertion.length,
+            )
         }
-        text = base + targets.joinToString(separator = "") { it.display + " " }
         atTargets = atTargets + targets
     }
 
@@ -135,11 +163,16 @@ internal class ChatComposerState(
     }
 
     fun appendEmoji(emoji: String) {
-        text += emoji
+        val current = text
+        val cursor = textValue.selection.end.coerceIn(0, current.length)
+        setText(
+            current.substring(0, cursor) + emoji + current.substring(cursor),
+            cursor + emoji.length,
+        )
     }
 
     fun clearText() {
-        text = ""
+        setText("")
     }
 
     /** 点击图标：已展开则收起，否则展开目标面板。 */
