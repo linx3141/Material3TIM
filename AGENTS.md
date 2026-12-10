@@ -13,7 +13,7 @@
   - `*Material.kt`：Material 3 Expressive（M3E），组件在 `ui/component/material/`；
   - `*Miuix.kt`：Miuix（`top.yukonga.miuix.kmp`）。
   - 两者共享 Screen/ViewModel/数据层，只在视觉与弹层组件上分开。
-- **技术栈**：Kotlin 2.4.21 / AGP 9.4.x / Gradle 9.7.x（JDK 21）、Compose BOM 2026.11.01、Miuix 0.9.5-beta03、minSdk 26。
+- **技术栈**：Kotlin 2.5.0 / AGP 9.5.x / Gradle 9.9.x（JDK 21）、Compose BOM 2026.12.00（Compose 1.13.1）、Miuix 0.9.5-rc06、minSdk 26。
 - **功能范围（已完成）**：消息列表/聊天详情、群文件（搜索/文件夹独立页面）、群管理（踢人/管理员/禁言/退群/解散/群名/群昵称/群简介/发布公告）、系统通知（免打扰过滤/点击跳转）、全局搜索（分类分组）、用户资料页、群成员、群公告、语音（播放/系统录音机录制发送/听筒扬声器切换）、图片（原图/长图/动图）、贴纸与收藏表情、超级表情/QQ 小黄脸、群助手（转发进入列表）、新的朋友（含过滤通知）、好友管理（删好友/备注）、ARK 卡片（聊天记录/群公告点击）、M3E 弹窗（Expressive + 预测性返回）、首页会话分组、通知角标/未读跳转、下拉刷新、滑动引用、会话事件标签与聊天页事件跳转、DataLine 设备会话、双击加一、聊天顶栏头像、原生 TIM 页面入口、支持开发页、M3E 专属 Launcher3 悬浮底栏等。
 - **已知限制/待办**：真 MarketFace 贴纸发送部分场景、APNG/魔法表情发送、TIM 原生输入法状态下的一些宿主兼容问题、部分二级页仍示例数据（我的收藏/我的文件/钱包/服务/标签/公众号/表情包）、附件面板剩余项、编辑资料写回、长按菜单「截图」、宽屏 Sidebar Style、Miuix 固定头页面（搜索/群文件面包屑）的玻璃顶栏穿内容效果、通话页暂用 TIM 原生 UI、通知栏消息与已读回执未接（已读回执不做）。Miuix Glass/Voice/File/红包等已完成。详细变更记录见 README 与 git tag。
 
@@ -174,23 +174,29 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.tim/com.tencent.mobileqq.ac
 - **UI 传参链**：`Route.ChatRecord(chatId,msgId,elementId,parentMsgId,rootMsgId)`；记录页通过 `LocalChatRecordParentMsgId`（当前页 msgId）/`LocalChatRecordRootMsgId`（最外层 root，顶层页 = 自身 msgId）向子树提供，内嵌卡片点击时带上两者。
 - **日志关键字**：`loadChatRecord enter/try/ok/no result/budget exceeded/cache hit|miss`、`chatRecord: screen enter/loaded`、`chatRecord: open from bubble`、`richmedia request/complete`、`videoPlayUrl ctx/api/code`。
 
-## 5.3 Miuix 0.9.5-beta03 升级与主题引擎约定（v0.5.262 起）
+## 5.3 Miuix 0.9.5-rc06 升级与主题引擎约定（v0.5.262 起，2026-12 升级）
 
-### 依赖版本（2026-11）
-- Kotlin **2.4.21**、Compose BOM **2026.11.01**（Compose 1.13）、Miuix **0.9.5-beta03**；
+### 依赖版本（2026-12）
+- Kotlin **2.5.0**、AGP **9.5.3**、Gradle **9.9.4**、Compose BOM **2026.12.00**（Compose 1.13.1）、Miuix **0.9.5-rc06**；
+- **Miuix rc03+ 图标 API 迁移**：`miuix-icons-android` / `miuix-glass-icons-android` 不再发布；图标改为 `miuix-icons-symbol-android`
+  （它是 ui 的 runtime 依赖，代码中直接引用图标时必须在 `app` 显式 `implementation(libs.miuix.icons.symbol)`）。
+  旧 `MiuixIcons.Add`/`MiuixIcons.Basic.Search` → `MiuixIcons.Symbol.Add.toImageVector()` 形式（`top.yukonga.miuix.kmp.icon.symbol.*` 扩展属性 + `top.yukonga.miuix.kmp.symbol.toImageVector`）；
+  `Close` 改为 `Close1`、`SearchCleanup` 改为 `SearchBoxClear`。新增图标页面先查 symbol artifact 类名，不要恢复旧 icons 依赖。
+- **Miuix blur/backdrop API 迁移**：`rememberLayerBackdrop { drawRect(...); drawContent() }` 已移除；
+  改为 `rememberLayerBackdrop(backgroundColor = surfaceColor)`（需要额外底图时用 `onDrawUnderlay`），不要再引用 `drawContent()`。
 - **material3 必须由 Compose BOM 管理（当前 1.5.0），不要显式 pin 旧 alpha 版本**：
   升级 Compose 1.13 后曾把 material3 固定为 `1.5.0-alpha28`（按旧 Compose 编译），
   M3E 组件在 1.13 上走兼容路径，导致首页滚动 p90 26~34ms、janky ~13%；
   改为 BOM 管理后恢复到 p90 15ms / 3.37%（Slow UI thread 回到升级前水平）。
   升级 Compose / Miuix 时必须同步检查 resolved material3 版本是否与 BOM 对齐。
-- 新增 `miuix-glass`、`miuix-glass-icons`（Phase 2 使用）；`compileSdk = 37.2`，`buildToolsVersion = 37.0.0`（SDK 只装了 37.2 platform，build-tools 仍 37.0.0，勿改成 37.2.0 否则构建失败）；
+- 新增 `miuix-glass`（Phase 2 使用，图标统一走 `miuix-icons-symbol`）；`compileSdk = 37.2`，`buildToolsVersion = 37.0.0`（SDK 只装了 37.2 platform，build-tools 仍 37.0.0，勿改成 37.2.0 否则构建失败）；
 - 本地 liquid 组件（`ui/component/liquid/*`）与 `FloatingBottomBar` 已迁移到 miuix 新版 API：
   `runtimeShaderEffect`、`BackdropEffectScope.lens`、`innerShadow`、`vibrancy`、
   `miuix-material` 的 `EdgeStroke/EdgeLightSource/EdgePeak/drawEdgeStroke`、
   `isRuntimeShaderSupported`（`top.yukonga.miuix.kmp.material`）、`material.sensor.rememberDeviceTilt`；
   `PagerInterceptionMode.CrossAxisInterceptor` → `CrossAxis`；`pagerGestureOverride` 需传 `flingBehavior`。
 
-### 主题引擎：MaterialKolor 6.0.0（v0.5.291 起）
+### 主题引擎：MaterialKolor 6.1.0（v0.5.291 起，2026-12 升级）
 1. **v0.5.262 曾移除 materialkolor**：当时最新发布是 5.0.1（按 material-color-utilities **5.x** 编译，`DynamicScheme` 在 `com.materialkolor.scheme`），而 miuix 0.9.5 依赖 utilities **6.0.0**（`DynamicScheme` 在 `com.materialkolor.dynamiccolor`），运行时只保留高版本 → 主题页 `NoClassDefFoundError`、R8 missing class。
 2. **v0.5.291 已重新接入 MaterialKolor 6.0.0**（正式版，非 beta）：它已适配 utilities 6.0.0，与 miuix 一致，冲突消失。
    - 6.0 拆分了 artifact：`com.materialkolor:material-kolor-core`（PaletteStyle/Contrast 等）与
@@ -205,7 +211,7 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.tim/com.tencent.mobileqq.ac
    `ThemeExt.rememberM3TimColorScheme`、`MiuixTheme`、`DynamicColorSchemeCompat`、主题页预览都必须走这两个函数。
    miuix 的 `ThemeColorSpec` 只有 2021/2025，但 `ThemePaletteStyle.Cmf` 在 miuix ThemeController 内部同样强制 SPEC_2026。
 4. **红线**：不要降级到 materialkolor 5.x（会重新引入 utilities 5/6 冲突）；也不要恢复手写 DynamicScheme→ColorScheme 映射；
-   升级 materialkolor 时必须确认其 `material-color-utilities` 版本与 miuix 依赖一致（当前都是 6.0.0）。
+   升级 materialkolor 时必须确认其 `material-color-utilities` 版本与 miuix 依赖一致（当前都是 6.1.0）。
 
 ### 首页滚动性能约定与基线（v0.5.284 起）
 - **基线数据（M3E 首页 6s 连续滑动，gfxinfo）**：v0.5.260（升级前）janky 1.04% / p90 13ms / Slow UI 21；
@@ -281,6 +287,16 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.tim/com.tencent.mobileqq.ac
 - `MsgRecord.sendStatus` 语义按上表读取；历史消息不要当作发送中；
 - 媒体发送（图片/文件/视频）bridge 阻塞到上传结果，上传过程中不要判失败；失败保留气泡显示感叹号，不再删气泡+Toast；
 - 引用跳转后「回到最底部」优先返回跳转起点消息，返回一次后恢复普通语义。
+
+### 图片 + 文字复合消息（2026-12）
+- 相册/拍照选图先 `composer.addPendingImages(...)` 暂存，不立即发送；输入框下方 `ChatPendingImageStrip` 显示 64dp 正方形预览，可逐张移除；
+- 发送时输入为空 → 仅图片；有文字 → 一个 MsgRecord 内 `TextElement + PicElement*`（bridge `sendImagesWithText`），乐观消息用 `ChatMessage.parts` 渲染；
+- 多图消息的图片路径/原图缓存必须按 **elementId** 区分；按 msgId 的单值缓存只能用于单图，否则所有图会显示/打开同一张；
+- 视频仍即时发送，不进入待发送预览条。
+
+### 频道（2026-12）
+- TIM 没有 GPS 频道页实现（`qqguildsdk/api/impl` 缺失、未启动 gpro session），不能复用 QQ 原生频道页；项目用自有 Compose 外壳 + 内嵌 `pd.qq.com` WebView；
+- WebView 需注入 TIM 内置浏览器（TBS）Cookie，并给 UA 追加 ` QQ/8.9.85` 才会返回客户端频道页；H5 内部历史由返回键先回退，再退出页面。
 
 ## 7.2 Miuix 下拉刷新 / 面板 / 浮动按钮约定（2026-12 起）
 

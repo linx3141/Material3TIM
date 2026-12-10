@@ -60,6 +60,15 @@
 - **联系人/群聊页**：群聊列表补齐 `avatarPath`，不再一律首字母占位。
 - **跑马灯移除**：全项目移除 `basicMarquee`，长标题统一单行省略，避免持续布局/动画开销。
 
+### 2026-12 新增
+- **频道**：首页消息列表新增「频道」普通会话入口（固定图标、可本地置顶），打开自有页面（M3E/Miuix 外壳 + 内嵌官方 H5 WebView，复用 TIM 内置浏览器 Cookie / UA，不跳浏览器）；TIM 内核未包含 GPS 频道页实现，因此不提供原生频道列表/聊天。
+- **图片 + 文字复合消息**：选图先进入输入框下方正方形预览条（可逐张移除）；空输入按发送只发图，有文字则发送同一条「文字+图片」消息；支持多图、失败重试与多图查看/原图修复。
+- **群主/管理员徽标**：群聊消息发送者昵称前显示身份徽标（M3E/Miuix 各自样式）。
+- **导航转场**：设置中可选 MiuiX（默认）或 AOSP 跨应用/预测性返回转场（移植 Miuix example 实现），M3E 与 Miuix 主题设置均可切换。
+- **Miuix Glass 顶栏**：开启 progressiveBlur，恢复真正的毛玻璃采样。
+- **依赖升级**：Gradle 9.9.4 / AGP 9.5.3 / Kotlin 2.5.0 / Compose BOM 2026.12.00 / Miuix 0.9.5-rc06 / material-kolor 6.1.0。
+- **群助手**：置顶状态改用本地持久化（内核 topFlag 恒真，无法真正取消置顶）。
+
 ### 已知未完成
 - 语音发送依赖 TIM 原生录音器，无本地乐观气泡；离线消息同步失败时仍可能需手动下拉刷新；
 - 贴纸包（商店表情）发送仍以 Toast 反馈，没有乐观气泡/感叹号；
@@ -978,10 +987,10 @@ adb -s <DEVICE_SERIAL> install -r app/build/outputs/apk/release/app-release.apk 
 
 ## 技术栈
 
-- Kotlin **2.4.21** / AGP **9.4.1** / Gradle **9.7.1** / JDK **21**
-- Compose BOM **2026.11.01**（Compose 1.13）+ Material3 **BOM 管理（1.5.0）**
-- [Miuix](https://github.com/miuix-kotlin-multiplatform/miuix) **0.9.5-beta03**（`miuix-ui` / `icons` / `nav` / `preference` / `blur` / `glass`）
-- [material-kolor](https://github.com/jordond/materialkolor) **6.0.0**（`material-kolor-core` + `material-kolor-material3`；已适配 material-color-utilities 6.0.0）
+- Kotlin **2.5.0** / AGP **9.5.3** / Gradle **9.9.4** / JDK **21**
+- Compose BOM **2026.12.00**（Compose 1.13.1）+ Material3 **BOM 管理（1.5.0）**
+- [Miuix](https://github.com/miuix-kotlin-multiplatform/miuix) **0.9.5-rc06**（`miuix-ui` / `icons-symbol` / `nav` / `preference` / `blur` / `glass`）
+- [material-kolor](https://github.com/jordond/materialkolor) **6.1.0**（`material-kolor-core` + `material-kolor-material3`；对齐 material-color-utilities 6.1.0）
 - miuix-nav（类型安全导航 + 转场）、libxposed API 102（`compileOnly`，运行时由 LSPosed 注入）
 - minSdk 26 / targetSdk 37 / compileSdk 37.2（build-tools 37.0.0）
 - 当前版本 **v0.1.0 / versionCode 1**（首个公开版本；后续非用户要求不自动 bump）
