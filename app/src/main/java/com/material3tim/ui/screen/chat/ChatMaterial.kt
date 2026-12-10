@@ -88,6 +88,7 @@ import com.material3tim.data.model.ChatItem
 import com.material3tim.data.model.ContactItem
 import com.material3tim.data.model.GlobalSearchMessage
 import com.material3tim.data.source.AppDataSources
+import com.material3tim.ui.component.ChannelEntryAvatar
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.screen.search.GlobalSearchResultsMaterial
@@ -125,6 +126,8 @@ fun ChatPagerMaterial(
         { chat ->
             if (chat.id == GroupAssistantChatId) {
                 navigator.push(Route.GroupAssistant)
+            } else if (chat.id == ChannelEntryChatId) {
+                navigator.push(Route.Channels)
             } else {
                 if (AppDataSources.hasLiveMessages) {
                     // 点击即预取（共享 in-flight 请求）：聊天页进入时直接 await，转场结束即可显示气泡。
@@ -513,7 +516,9 @@ internal fun ChatListRowMaterial(
             selected = false,
             onClick = onClick,
             leadingContent = {
-                if (chat.id == GroupAssistantChatId) {
+                if (chat.id == ChannelEntryChatId) {
+                    ChannelEntryAvatar()
+                } else if (chat.id == GroupAssistantChatId) {
                     GroupAssistantAvatarMaterial()
                 } else if (chat.dataLineKind != 0) {
                     DataLineAvatar(kind = chat.dataLineKind)
@@ -524,6 +529,8 @@ internal fun ChatListRowMaterial(
                         isOnline = chat.isOnline,
                         isGroup = chat.isGroup,
                         avatarPath = chat.avatarPath,
+                        // 首页消息列表不显示群聊右下角图标。
+                        showGroupMarker = false,
                     )
                 }
             },

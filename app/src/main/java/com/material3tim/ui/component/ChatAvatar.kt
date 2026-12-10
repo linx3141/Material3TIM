@@ -44,6 +44,8 @@ fun ChatAvatar(
     isOnline: Boolean = false,
     isGroup: Boolean = false,
     avatarPath: String? = null,
+    /** 是否在头像右下角画群聊图标（首页消息列表已按需求关闭）。 */
+    showGroupMarker: Boolean = true,
 ) {
     // 按显示尺寸解码：列表 40~48dp 只需 ~144px，避免小头像全按 256px 解码占内存/带宽。
     val avatarMaxDimension = (size.value * 3).toInt().coerceIn(96, 256)
@@ -101,7 +103,7 @@ fun ChatAvatar(
             }
         }
 
-        if (isGroup) {
+        if (isGroup && showGroupMarker) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

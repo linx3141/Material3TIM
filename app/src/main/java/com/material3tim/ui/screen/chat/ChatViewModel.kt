@@ -1,9 +1,11 @@
 package com.material3tim.ui.screen.chat
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.material3tim.data.model.ChatItem
 import com.material3tim.data.repository.LiveChats
+import com.material3tim.appContext
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.component.SearchStatus
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,47 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** 首页消息列表里的「频道」入口伪会话 id（点击进入我们自己的频道页）。 */
+internal const val ChannelEntryChatId = "tim_channels_entry"
+
+/** 构造首页「频道」入口：与普通会话相同的行样式，固定排在全部会话最前。 */
+internal fun channelEntryChat(pinned: Boolean = false): ChatItem = ChatItem(
+    id = ChannelEntryChatId,
+    name = "频道",
+    lastMessage = "腾讯频道",
+    timeLabel = "",
+    isPinned = pinned,
+)
+
+/** 会话列表按 id 去重（宿主偶发返回同 id 多条，LazyColumn key 会冲突崩溃），优先保留置顶项。 */
+internal fun dedupeChatsById(chats: List<ChatItem>): List<ChatItem> {
+    if (chats.isEmpty()) return chats
+    val byId = LinkedHashMap<String, ChatItem>(chats.size)
+    for (chat in chats) {
+        val existing = byId[chat.id]
+        byId[chat.id] = when {
+            existing == null -> chat
+            chat.isPinned && !existing.isPinned -> chat
+            else -> existing
+        }
+    }
+    return byId.values.toList()
+}
+
+/** 把「频道」入口插入会话列表（已存在则不重复）。 */
+internal fun withChannelEntry(chats: List<ChatItem>, channelPinned: Boolean = false): List<ChatItem> {
+    val deduped = dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId }
+    val entry = channelEntryChat(channelPinned)
+    if (!channelPinned) {
+        // 未置顶：频道固定排在全部会话最前。
+        return listOf(entry) + deduped
+    }
+    // 置顶：放在「置顶会话」的最下方（其它置顶项之后、普通会话之前）。
+    val pinned = deduped.filter { it.isPinned }
+    val normal = deduped.filterNot { it.isPinned }
+    return pinned + entry + normal
+}
+
 /** 模拟刷新耗时，保证行为可预期（第一阶段没有真实数据源）。 */
 private const val REFRESH_DURATION_MILLIS = 600L
 
@@ -25,12 +68,19 @@ private const val REFRESH_DURATION_MILLIS = 600L
  */
 class ChatViewModel : ViewModel() {
 
-    /** 宿主里先展示空列表并异步拉真实会话；独立 App 直接用示例数据。 */
-    private var allChats: List<ChatItem> = if (AppDataSources.hasLiveDataSource) {
-        emptyList()
-    } else {
-        LiveChats.current
+    // 频道入口是本地伪会话：置顶状态保存到本机 prefs，刷新/重启后保持。
+    private val channelEntryPrefs by lazy {
+        appContext().getSharedPreferences("material3tim_host", Context.MODE_PRIVATE)
     }
+    private var channelPinned: Boolean =
+        runCatching { channelEntryPrefs.getBoolean("home_channel_entry_pinned", false) }
+            .getOrDefault(false)
+
+    /** 宿主里先展示空列表并异步拉真实会话；独立 App 直接用示例数据。 */
+    private var allChats: List<ChatItem> = withChannelEntry(
+        if (AppDataSources.hasLiveDataSource) emptyList() else LiveChats.current,
+        channelPinned,
+    )
 
     private val _uiState = MutableStateFlow(
         ChatUiState(
@@ -54,13 +104,13 @@ class ChatViewModel : ViewModel() {
             viewModelScope.launch {
                 LiveChats.liveFlow.collect { live ->
                     if (live != null) {
-                        allChats = live
+                        allChats = withChannelEntry(live, channelPinned)
                         // 滑动中只暂存（allChats 已更新，搜索等主动操作仍用最新数据）；
                         // 停止滑动后由 setListScrollInProgress(false) 一次性应用，避免掉帧。
                         if (listScrollInProgress) {
-                            pendingLiveChats = live
+                            pendingLiveChats = withChannelEntry(live, channelPinned)
                         } else {
-                            applyChats(live)
+                            applyChats(withChannelEntry(live, channelPinned))
                         }
                     }
                 }
@@ -93,16 +143,17 @@ class ChatViewModel : ViewModel() {
             if (showRefreshing) _uiState.update { it.copy(isRefreshing = true) }
             val loaded = withContext(Dispatchers.IO) { LiveChats.refresh() }
             if (loaded != null) {
-                allChats = loaded
-                applyChats(loaded)
+                allChats = withChannelEntry(loaded, channelPinned)
+                applyChats(withChannelEntry(loaded, channelPinned))
             }
             if (showRefreshing) _uiState.update { it.copy(isRefreshing = false) }
         }
     }
 
     private fun applyChats(chats: List<ChatItem>) {
+        val source = withChannelEntry(chats, channelPinned)
         val query = _uiState.value.searchStatus.searchText
-        val filtered = if (query.isBlank()) chats else chats.filter { chat ->
+        val filtered = if (query.isBlank()) source else source.filter { chat ->
             chat.name.contains(query, ignoreCase = true) ||
                 chat.lastMessage.contains(query, ignoreCase = true) ||
                 chat.draft?.contains(query, ignoreCase = true) == true
@@ -167,6 +218,17 @@ class ChatViewModel : ViewModel() {
 
     /** 置顶 / 取消置顶。 */
     fun setPinned(chat: ChatItem, pinned: Boolean, onFailure: () -> Unit = {}) {
+        // 频道入口是伪会话：没有 TIM 会话可置顶，使用本地持久化状态。
+        if (chat.id == ChannelEntryChatId) {
+            channelPinned = pinned
+            runCatching {
+                channelEntryPrefs.edit()
+                    .putBoolean("home_channel_entry_pinned", pinned)
+                    .apply()
+            }
+            applyLocalChatUpdate(chat.id) { it.copy(isPinned = pinned) }
+            return
+        }
         applyLocalChatUpdate(chat.id) { it.copy(isPinned = pinned) }
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
@@ -247,8 +309,9 @@ class ChatViewModel : ViewModel() {
     }
 
     private fun filterChats(query: String): List<ChatItem> {
-        if (query.isBlank()) return allChats
-        return allChats.filter { chat ->
+        val source = withChannelEntry(allChats, channelPinned)
+        if (query.isBlank()) return source
+        return source.filter { chat ->
             chat.name.contains(query, ignoreCase = true) ||
                 chat.lastMessage.contains(query, ignoreCase = true) ||
                 chat.draft?.contains(query, ignoreCase = true) == true

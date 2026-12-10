@@ -94,6 +94,7 @@ import com.material3tim.ui.screen.contacts.NewFriendsScreen
 import com.material3tim.ui.screen.contacts.OfficialAccountsScreen
 import com.material3tim.ui.screen.contacts.TagsScreen
 import com.material3tim.ui.screen.profile.EditProfileScreen
+import com.material3tim.ui.screen.profile.ChannelsScreen
 import com.material3tim.ui.screen.profile.FavoritesScreen
 import com.material3tim.ui.screen.profile.FilesScreen
 import com.material3tim.ui.screen.profile.ProfilePager
@@ -347,6 +348,7 @@ fun M3TimRoot(
                         entry<Route.Tags>(swipeDismiss = swipeDismiss) { TagsScreen() }
                         entry<Route.OfficialAccounts>(swipeDismiss = swipeDismiss) { OfficialAccountsScreen() }
                         entry<Route.EditProfile>(swipeDismiss = swipeDismiss) { EditProfileScreen() }
+                        entry<Route.Channels>(swipeDismiss = swipeDismiss) { ChannelsScreen() }
                         entry<Route.Favorites>(swipeDismiss = swipeDismiss) { FavoritesScreen() }
                         entry<Route.Files>(swipeDismiss = swipeDismiss) { FilesScreen() }
                         entry<Route.Wallet>(swipeDismiss = swipeDismiss) { WalletScreen() }
@@ -367,6 +369,7 @@ fun M3TimRoot(
                             "tags" -> navigator.push(Route.Tags)
                             "official" -> navigator.push(Route.OfficialAccounts)
                             "editprofile" -> navigator.push(Route.EditProfile)
+                            "channels" -> navigator.push(Route.Channels)
                             "favorites" -> navigator.push(Route.Favorites)
                             "files" -> navigator.push(Route.Files)
                             "wallet" -> navigator.push(Route.Wallet)

@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ChatItem
+import com.material3tim.ui.component.ChannelEntryAvatar
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ScrollToTopOnChange
@@ -102,11 +103,12 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.AddCircle
-import top.yukonga.miuix.kmp.icon.extended.Community
-import top.yukonga.miuix.kmp.icon.extended.Scan
-import top.yukonga.miuix.kmp.icon.extended.VolumeOff
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.Community
+import top.yukonga.miuix.kmp.icon.symbol.Scan
+import top.yukonga.miuix.kmp.icon.symbol.VolumeOff
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -129,6 +131,8 @@ fun ChatPagerMiuix(
         { chat ->
             if (chat.id == GroupAssistantChatId) {
                 navigator.push(Route.GroupAssistant)
+            } else if (chat.id == ChannelEntryChatId) {
+                navigator.push(Route.Channels)
             } else {
                 if (AppDataSources.hasLiveMessages) {
                     // 点击即预取（共享 in-flight 请求）：聊天页进入时直接 await，转场结束即可显示气泡。
@@ -203,17 +207,17 @@ fun ChatPagerMiuix(
     val plusMenuEntries = listOf(
         HyperTopBarMenuEntry(
             label = stringResource(R.string.home_plus_create_group),
-            icon = MiuixIcons.Community,
+            icon = MiuixIcons.Symbol.Community.toImageVector(),
             onClick = actions.onCreateGroup,
         ),
         HyperTopBarMenuEntry(
             label = stringResource(R.string.home_plus_add_friend),
-            icon = MiuixIcons.AddCircle,
+            icon = MiuixIcons.Symbol.AddCircle.toImageVector(),
             onClick = actions.onAddFriend,
         ),
         HyperTopBarMenuEntry(
             label = stringResource(R.string.home_plus_scan),
-            icon = MiuixIcons.Scan,
+            icon = MiuixIcons.Symbol.Scan.toImageVector(),
             onClick = actions.onScan,
         ),
     )
@@ -242,7 +246,7 @@ fun ChatPagerMiuix(
                         HyperTopBarIconButton(
                             onClick = { plusMenuExpanded = true },
                             contentDescription = stringResource(R.string.chat_new_chat),
-                            icon = MiuixIcons.Add,
+                            icon = MiuixIcons.Symbol.Add.toImageVector(),
                             anchor = plusMenuAnchor,
                         )
                     } else {
@@ -270,7 +274,7 @@ fun ChatPagerMiuix(
                             ),
                         ) {
                             Icon(
-                                imageVector = MiuixIcons.Add,
+                                imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                                 contentDescription = stringResource(R.string.chat_new_chat),
                                 tint = colorScheme.onSurface,
                             )
@@ -493,7 +497,7 @@ fun ChatPagerMiuix(
                 entries = plusMenuEntries,
                 anchorContent = {
                     Icon(
-                        imageVector = MiuixIcons.Add,
+                        imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                         contentDescription = null,
                         modifier = Modifier.size(28.dp),
                     )
@@ -592,7 +596,9 @@ private fun ChatRowContentMiuix(
                         .background(colorScheme.primary),
                 )
             }
-            if (chat.id == GroupAssistantChatId) {
+            if (chat.id == ChannelEntryChatId) {
+                ChannelEntryAvatar(modifier = Modifier.padding(end = 10.dp))
+            } else if (chat.id == GroupAssistantChatId) {
                 GroupAssistantAvatarMiuix(modifier = Modifier.padding(end = 10.dp))
             } else if (chat.dataLineKind != 0) {
                 DataLineAvatar(
@@ -606,6 +612,8 @@ private fun ChatRowContentMiuix(
                     isOnline = chat.isOnline,
                     isGroup = chat.isGroup,
                     avatarPath = chat.avatarPath,
+                    // 首页消息列表不显示群聊右下角图标。
+                    showGroupMarker = false,
                     modifier = Modifier.padding(end = 10.dp),
                 )
             }
@@ -655,7 +663,7 @@ private fun ChatRowContentMiuix(
                     }
                     if (chat.isMuted) {
                         Icon(
-                            imageVector = MiuixIcons.VolumeOff,
+                            imageVector = MiuixIcons.Symbol.VolumeOff.toImageVector(),
                             tint = secondaryColor,
                             contentDescription = stringResource(R.string.chat_muted),
                             modifier = Modifier.size(16.dp),
