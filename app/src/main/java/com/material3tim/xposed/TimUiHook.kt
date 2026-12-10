@@ -33,7 +33,59 @@ internal object TimUiHook {
         hookActivityResult(module, classLoader)
         hookExternalJump(module, classLoader)
         hookAnnouncementResponse(module, classLoader)
+        hookNativeMessageNotifications(module, classLoader)
         Log.i(TAG, "TIM lifecycle hooks installed")
+    }
+
+    /**
+     * 屏蔽 TIM 原生的新消息通知：模块已经在 TimBridge 里统一发通知（带免打扰过滤/点击直达会话），
+     * 若 TIM 原生再发一条，用户会收到同一消息的两条通知。
+     * 只 hook 新消息通知入口，保留 TIM 其它类型通知（登录保护、更新提示等）。
+     */
+    private fun hookNativeMessageNotifications(module: MainModule, classLoader: ClassLoader) {
+        val clazz = runCatching {
+            Class.forName("com.tencent.mobileqq.app.QQAppInterface", false, classLoader)
+        }.getOrNull()
+        if (clazz == null) {
+            Log.w(TAG, "native notification: QQAppInterface not found")
+            return
+        }
+        val names = setOf("showMessageNotificationWithPreview", "showMessageNotificationNoPreview")
+        var hooked = 0
+        clazz.declaredMethods.filter { it.name in names }.forEach { method ->
+            runCatching {
+                module.hook(method).intercept { chain ->
+                    Log.i(TAG, "native notification suppressed: ${method.name}")
+                    null
+                }
+                hooked += 1
+            }.onFailure { Log.w(TAG, "hook native notification ${method.name} failed: ${it.message}") }
+        }
+        // TIM NT 的新消息通知实际走 com.tencent.qqnt.notification.NotificationFacade 的
+        // showMessageNotification（release 混淆后方法名为 I）。按参数特征定位，避免依赖混淆名。
+        val facadeClass = runCatching {
+            Class.forName("com.tencent.qqnt.notification.NotificationFacade", false, classLoader)
+        }.getOrNull()
+        if (facadeClass != null) {
+            facadeClass.declaredMethods.filter { method ->
+                method.parameterCount == 4 &&
+                    method.parameterTypes.getOrNull(1)?.name ==
+                    "com.tencent.qqnt.kernel.nativeinterface.RecentContactInfo"
+            }.forEach { method ->
+                runCatching {
+                    module.hook(method).intercept { chain ->
+                        Log.i(TAG, "native NT notification suppressed: ${method.name}")
+                        null
+                    }
+                    hooked += 1
+                }.onFailure {
+                    Log.w(TAG, "hook NotificationFacade.${method.name} failed: ${it.message}")
+                }
+            }
+        } else {
+            Log.w(TAG, "native notification: NotificationFacade not found")
+        }
+        Log.i(TAG, "native notification hooks: $hooked")
     }
 
     /** 拦截 TIM 群公告 SSO 响应（0x8f9_14 与 0x852_48），解析全部公告。 */

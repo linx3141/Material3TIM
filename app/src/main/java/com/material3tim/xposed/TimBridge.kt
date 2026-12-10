@@ -21961,7 +21961,7 @@ internal object TimBridge {
             .setWhen(nowMs)
             .setShowWhen(true)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setGroup("m3tim_$chatId")
         // 每个会话一条独立通知，不用 group summary 标记（否则系统会当成摘要吞掉）。
         .setGroupSummary(false)
