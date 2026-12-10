@@ -15,6 +15,7 @@ import com.material3tim.data.model.ChatPreviewPart
 import com.material3tim.data.model.ChatSendState
 import com.material3tim.data.model.ChatMember
 import com.material3tim.data.model.ChatMessage
+import com.material3tim.data.model.PendingImage
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPart
 import com.material3tim.data.model.ChatPartKind
@@ -35,6 +36,7 @@ import com.material3tim.data.model.GroupAssistantData
 import com.material3tim.data.model.GlobalSearchResult
 import com.material3tim.data.model.GroupFilePage
 import com.material3tim.data.model.GroupMemberRole
+import com.material3tim.data.model.toGroupRoleMap
 import com.material3tim.data.model.GroupNotice
 import com.material3tim.data.model.UserProfile
 import com.material3tim.data.repository.LiveChats
@@ -550,7 +552,9 @@ internal object TimBridge {
 
     /** 内核下载完成的图片：msgId -> 本地文件（缩略图优先，用于气泡展示）。 */
     private val downloadedImageThumbs = ConcurrentHashMap<Long, String>()
+    private val downloadedImageThumbsByElement = ConcurrentHashMap<Long, String>()
     private val downloadedImageOrig = ConcurrentHashMap<Long, String>()
+    private val downloadedImageOrigByElement = ConcurrentHashMap<Long, String>()
 
     /** 我们自己指定的富媒体下载落盘路径（key = "msgId:elementId"），用于聊天记录里的图片/视频封面。 */
     private val pendingRichMediaPaths = ConcurrentHashMap<String, String>()
@@ -768,6 +772,39 @@ internal object TimBridge {
 
     @Volatile
     private var lastMsgSyncRequestAt = 0L
+
+    /**
+     * 读取 TIM 内置浏览器（TBS/X5）中某 URL 的 Cookie。
+     * 我们的 Compose 页面用的是系统 WebView，与 TBS Cookie 存储隔离；不注入就只是未登录的网页版。
+     */
+    fun channelWebCookie(url: String): String? {
+        if (!isHost) return null
+        val cl = hostClassLoader() ?: return null
+        return try {
+            val clz = Class.forName(
+                "com.tencent.mobileqq.webview.swift.component.SwiftBrowserCookieMonster",
+                false,
+                cl,
+            )
+            val cookie = clz.getMethod("r", String::class.java).invoke(null, url) as? String
+            Log.i(TAG, "channelWeb: cookie(url=$url) len=${cookie?.length ?: 0}")
+            if (!cookie.isNullOrBlank()) {
+                cookie
+            } else {
+                // 兜底：直接读 TBS CookieManager（与内置浏览器同一存储）。
+                val mgrClz = Class.forName("com.tencent.smtt.sdk.CookieManager", false, cl)
+                val mgr = mgrClz.getMethod("getInstance").invoke(null)
+                val tbsCookie = mgr.javaClass.getMethod("getCookie", String::class.java)
+                    .invoke(mgr, url) as? String
+                Log.i(TAG, "channelWeb: tbs cookie len=${tbsCookie?.length ?: 0}")
+                tbsCookie
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "channelWeb: cookie failed ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
+    }
+
     private var msgSyncScheduled = false
 
     /**
@@ -2988,10 +3025,19 @@ internal object TimBridge {
         val path = rawPath ?: return
         if (!pathUsable(path)) return
         when (downType) {
-            2 -> downloadedImageThumbs[msgId] = path
-            1 -> downloadedImageOrig[msgId] = path
-            else -> if (!downloadedImageThumbs.containsKey(msgId)) {
-                downloadedImageOrig.putIfAbsent(msgId, path)
+            2 -> {
+                downloadedImageThumbs[msgId] = path
+                if (elementId != 0L) downloadedImageThumbsByElement[elementId] = path
+            }
+            1 -> {
+                downloadedImageOrig[msgId] = path
+                if (elementId != 0L) downloadedImageOrigByElement[elementId] = path
+            }
+            else -> {
+                if (!downloadedImageThumbs.containsKey(msgId)) {
+                    downloadedImageOrig.putIfAbsent(msgId, path)
+                }
+                if (elementId != 0L) downloadedImageOrigByElement.putIfAbsent(elementId, path)
             }
         }
     }
@@ -3083,6 +3129,14 @@ internal object TimBridge {
     private fun downloadedImagePath(msgId: Long): String? =
         downloadedImageThumbs[msgId]?.takeIf { pathUsable(it) }
             ?: downloadedImageOrig[msgId]?.takeIf { pathUsable(it) }
+
+    /** 原图下载缓存：多图消息必须按 elementId 取，msgId 单值只适用于 elementId 未知/单图。 */
+    private fun downloadedOriginFor(msgId: Long, elementId: Long): String? =
+        if (elementId != 0L) {
+            downloadedImageOrigByElement[elementId]?.takeIf { pathUsable(it) }
+        } else {
+            downloadedImageOrig[msgId]?.takeIf { pathUsable(it) }
+        }
 
     // ---------------------------------------------------------------------
     // 图片查看器原图（loadChatImageOriginal）：PicElement.sourcePath → 内核原图下载 → HTTP 兜底
@@ -3237,7 +3291,7 @@ internal object TimBridge {
         }
         val started = perfUptime()
         // 0) 已经拿到的原图缓存（内核回调 / 我们自己的 HTTP 缓存）
-        downloadedImageOrig[msgId]?.takeIf { pathUsable(it) }?.let {
+        downloadedOriginFor(msgId, elementId)?.let {
             logImageOriginal(chatId, msgId, elementId, it, 0)
             return it
         }
@@ -3280,7 +3334,7 @@ internal object TimBridge {
             val deadline = perfUptime() + 2_500L
             var lastPoll = 0L
             while (perfUptime() < deadline) {
-                downloadedImageOrig[msgId]?.takeIf { pathUsable(it) }?.let {
+                downloadedOriginFor(msgId, elementId)?.let {
                     logImageOriginal(chatId, msgId, elementId, it, 1)
                     return it
                 }
@@ -3404,6 +3458,19 @@ internal object TimBridge {
             val tagSources = buildTagSources()
             val chats = raw.mapNotNull { info ->
                 info?.let { mapRecentContact(it, groupMuteMasks, tagSources) }
+            }.let { mapped ->
+                // 同一会话可能同时出现在多条 RecentContactInfo（例如群助手 chatType=7 与 peerUin=9994），
+                // 映射后 id 相同；LazyColumn 的 key 必须唯一，这里按 id 去重（优先保留置顶/内容更全的一条）。
+                val byId = LinkedHashMap<String, ChatItem>()
+                for (chat in mapped) {
+                    val existing = byId[chat.id]
+                    byId[chat.id] = when {
+                        existing == null -> chat
+                        chat.isPinned && !existing.isPinned -> chat
+                        else -> existing
+                    }
+                }
+                byId.values.toList()
             }
             val c2c = chats.filter { !it.isGroup }
             val groups = chats.filter { it.isGroup }
@@ -3555,6 +3622,36 @@ internal object TimBridge {
 
     /** 群助手强制免打扰日志只打一次（避免会话列表每次刷新刷屏）。 */
     private val assistantMutedLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 群助手伪会话的内核 topFlag 恒为 1（且 setContactLocalTop 取消后读回仍为 true），
+     * 无法反映真实置顶。这里用模块本地持久化状态维护群助手的置顶开关，
+     * 保证「置顶/取消置顶」在刷新后仍然生效。
+     */
+    @Volatile
+    private var assistantPinnedLocalCache: Boolean? = null
+
+    private val assistantPinPrefs by lazy {
+        runCatching {
+            hostContext()?.getSharedPreferences("material3tim_host", android.content.Context.MODE_PRIVATE)
+        }.getOrNull()
+    }
+
+    private fun assistantPinnedLocal(): Boolean {
+        assistantPinnedLocalCache?.let { return it }
+        val value = runCatching {
+            assistantPinPrefs?.getBoolean("tim_troop_assistant_pinned", false) ?: false
+        }.getOrDefault(false)
+        assistantPinnedLocalCache = value
+        return value
+    }
+
+    private fun setAssistantPinnedLocal(pinned: Boolean) {
+        assistantPinnedLocalCache = pinned
+        runCatching {
+            assistantPinPrefs?.edit()?.putBoolean("tim_troop_assistant_pinned", pinned)?.apply()
+        }
+    }
 
     /** 会话列表 groupMuteMasks 为空（批量查询超时/冷启动）警告只打一次。 */
     private val recentGroupMuteWarnLogged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -4212,7 +4309,13 @@ internal object TimBridge {
             lastMessage = lastMessage,
             timeLabel = formatChatTimeLabel(msgTime),
             unreadCount = unread,
-            isPinned = topFlag != 0 || topTime > 0L,
+            isPinned = if (isTroopAssistant) {
+                // 群助手伪会话的 kernel topFlag 恒为 1、且取消置顶后读回仍为 true，
+                // 无法作为真实置顶依据；用模块本地持久化状态维护（默认不置顶，与 QQ 原生一致）。
+                assistantPinnedLocal()
+            } else {
+                topFlag != 0 || topTime > 0L
+            },
             isMuted = muted,
             isGroup = isGroup,
             avatarSeed = seed,
@@ -6572,6 +6675,61 @@ internal object TimBridge {
         }.onFailure {
             Log.w(TAG, "sendTextWithAt: buildAtElement failed: ${it.javaClass.simpleName} ${it.message}")
         }.getOrNull()
+    }
+
+    /**
+     * 发送「文字 + 多张图片」复合消息：一个 MsgRecord 内按顺序放 ReplyElement? + TextElement? + PicElement*。
+     * 文字为空时只发图片；图片为空时退化为普通文本。阻塞，需在 IO 线程调用。
+     */
+    fun sendImagesWithText(
+        chatId: String,
+        text: String,
+        images: List<PendingImage>,
+        replyToMsgId: Long = 0L,
+        replySenderUid: String = "",
+        replySourceText: String = "",
+    ): Boolean {
+        if (!isHost) return false
+        if (text.isBlank() && images.isEmpty()) return false
+        val cl = hostClassLoader() ?: return false
+        return try {
+            val elements = ArrayList<Any>()
+            if (replyToMsgId != 0L) {
+                createReplyElementForSend(cl, replyToMsgId, replySenderUid, replySourceText)
+                    ?.let { elements.add(it) }
+            }
+            if (text.isNotBlank()) {
+                elements.add(newPlainTextElement(cl, text))
+            }
+            val (api, apiClass) = qrouteMsgUtilApi()
+                ?: return if (text.isBlank()) false else sendTextMessage(chatId, text)
+            val createPic = apiClass.methods
+                .firstOrNull { it.name == "createPicElement" && it.parameterCount == 3 }
+            if (createPic != null) {
+                for (image in images) {
+                    val file = java.io.File(image.path)
+                    if (!file.isFile) {
+                        Log.w(TAG, "sendImagesWithText: skip missing image ${image.path}")
+                        continue
+                    }
+                    val element = runCatching {
+                        createPic.invoke(api, image.path, false, 0)
+                    }.getOrNull()
+                    if (element != null) elements.add(element)
+                }
+            }
+            if (elements.isEmpty()) return false
+            val ok = sendElements(chatId, elements)
+            Log.i(
+                TAG,
+                "sendImagesWithText: chat=$chatId text=${text.take(40)} images=${images.size} " +
+                    "elements=${elements.size} reply=$replyToMsgId ok=$ok",
+            )
+            ok
+        } catch (t: Throwable) {
+            Log.e(TAG, "sendImagesWithText failed: ${t.javaClass.simpleName} ${t.message}", t)
+            false
+        }
     }
 
     /** 发送本地图片（相册 / 拍照）。阻塞，需在 IO 线程调用。 */
@@ -9878,7 +10036,11 @@ internal object TimBridge {
     }
 
     /** 解析 PicElement → IMAGE [ChatPart]（保留原有 TIM 缓存/缩略图/URL 下载请求逻辑）。 */
-    private fun resolvePicPart(element: Any, msgId: Long): ChatPart {
+    private fun resolvePicPart(
+        element: Any,
+        msgId: Long,
+        allowMsgIdFallback: Boolean = true,
+    ): ChatPart {
         val pic = invokeGetter(element, "getPicElement")
         val sourcePath = (pic?.let { invokeGetter(it, "getSourcePath") } as? String)
             ?.takeIf { pathUsable(it) }
@@ -9909,8 +10071,9 @@ internal object TimBridge {
         val customDownloadPath = pendingRichMediaPaths["$msgId:$elementId"]
             ?.takeIf { java.io.File(it).isFile }
         // 原图优先：PicElement.sourcePath（原图）> 已下载原图 > TIM 缓存（含原图/大图/缩略图）> 198 缩略图。
-        val downloadedOrigin = downloadedImageOrig[msgId]?.takeIf { pathUsable(it) }
+        val downloadedOrigin = downloadedImageOrigByElement[elementId]?.takeIf { pathUsable(it) }
             ?: originImageCacheFile(msgId, elementId)?.let { java.io.File(it).takeIf { f -> f.isFile && f.length() > 0L }?.absolutePath }
+            ?: (if (allowMsgIdFallback) downloadedImageOrig[msgId]?.takeIf { pathUsable(it) } else null)
         val path = sourcePath
             ?: downloadedOrigin
             ?: timCachedPath
@@ -9919,8 +10082,15 @@ internal object TimBridge {
             ?: downloadedMediaByElement[elementId]?.takeIf { pathUsable(it) }
             // 内核缩略图下载完成（downType=2）只会写入这个 map：必须回退到这里，
             // 否则下拉加载的历史图片即使下载完成也一直显示占位。
-            ?: downloadedImageThumbs[msgId]?.takeIf { pathUsable(it) }
-            ?: downloadedImagePath(msgId)
+            // 多图消息不能回退到「按 msgId 记录的单一路径」，否则所有图片都会显示成最后一张。
+            ?: downloadedImageThumbsByElement[elementId]?.takeIf { pathUsable(it) }
+            ?: downloadedImageOrigByElement[elementId]?.takeIf { pathUsable(it) }
+            ?: (if (allowMsgIdFallback) {
+                downloadedImageThumbs[msgId]?.takeIf { pathUsable(it) }
+                    ?: downloadedImagePath(msgId)
+            } else {
+                null
+            })
             ?: (pic?.let { invokeGetter(it, "getSourcePath") } as? String)
                 ?.takeIf { it.isNotBlank() }
         val width = (pic?.let { invokeGetter(it, "getPicWidth") } as? Number)?.toInt() ?: 0
@@ -10036,6 +10206,10 @@ internal object TimBridge {
         elements: List<*>,
         msgId: Long,
     ): Pair<ElementInfo, List<ChatPart>> {
+        val picElementCount = elements.count { element ->
+            element != null &&
+                (invokeGetter(element, "getElementType") as? Number)?.toInt() == ELEMENT_TYPE_PIC
+        }
         val parts = ArrayList<ChatPart>()
         val textBuffer = StringBuilder()
         fun flushText() {
@@ -10137,7 +10311,9 @@ internal object TimBridge {
                 ELEMENT_TYPE_PIC -> {
                     flushText()
                     // 单张图片解析失败不应让整条消息丢失：异常时跳过该图片。
-                    runCatching { resolvePicPart(element, msgId) }
+                    runCatching {
+                        resolvePicPart(element, msgId, allowMsgIdFallback = picElementCount <= 1)
+                    }
                         .getOrNull()
                         ?.let { parts.add(it) }
                 }
@@ -12038,6 +12214,22 @@ internal object TimBridge {
                 "at: loadGroupMembers failed chat=$chatId: " +
                     "${t.javaClass.simpleName} ${t.message}",
             )
+            null
+        }
+    }
+
+    /**
+     * 群消息发送者身份映射（用于「群主/管理员」徽标）。
+     * 复用管理操作/成员缓存，不额外发网络请求；失败返回 null。
+     */
+    fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? {
+        if (!isHost) return null
+        return runCatching {
+            val members = ensureGroupMembersForManage(chatId)
+            if (members.isEmpty()) return null
+            members.toGroupRoleMap()
+        }.getOrElse { t ->
+            Log.w(TAG, "groupRoles($chatId) failed: ${t.javaClass.simpleName} ${t.message}")
             null
         }
     }
@@ -14005,18 +14197,29 @@ internal object TimBridge {
             return false
         }
         val label = "setChatPinned($chatId, pinned=$pinned)"
-        // TIM 自己的置顶路径（PlatformRecentContactsDataSource）：构造 ContactTopData{$chatType, uin/uid 或 groupCode}
-        // 再调 RecentContactService.setContactListTop(isTop, ArrayList<ContactTopData>, cb)。
-        // 传 Contact 是错的（native 会忽略），此前 code=0 但置顶并未真正生效。
+        // 群助手：内核无法真正置顶/取消置顶（取消后读回仍 true），改为模块本地状态。
+        if (chatId == "tim_troop_assistant") {
+            setAssistantPinnedLocal(pinned)
+            Log.i(TAG, "chatSetting: $label ok=true (local override)")
+            refreshChatsSoon()
+            return true
+        }
+        // 与 TIM 自己的 PlatformRecentContactsDataSource.y() 保持一致：
+        // - 好友/群/部分服务会话走 RecentContactService.setContactListTop(ContactTopData)；
+        // - 其余 chatType（含群助手 chatType=7）走 MsgService.setContactLocalTop(Contact, bool)。
+        // 之前一律用 ContactTopData，群助手（9994）传进去 native 会忽略，导致“取消置顶”无效。
+        val useTopData = meta.chatType == 1 || meta.chatType == 2 ||
+            meta.chatType == 8 || meta.chatType == 30 ||
+            meta.chatType == 103 || meta.chatType == 118
         val cl = hostClassLoader()
-        val topData = if (cl != null) {
+        val topData = if (useTopData && cl != null) {
             runCatching {
                 val dataClass = Class.forName(
                     "com.tencent.qqnt.kernel.nativeinterface.ContactTopData", false, cl,
                 )
                 val data = dataClass.getConstructor().newInstance()
                 dataClass.getField("chatType").setInt(data, meta.chatType)
-                if (meta.isGroup) {
+                if (meta.chatType == 2) {
                     dataClass.getField("groupCode").setLong(data, meta.groupCode)
                 } else {
                     dataClass.getField("uin").setLong(data, meta.peerUin)
@@ -14027,20 +14230,25 @@ internal object TimBridge {
         } else {
             null
         }
-        var used = "RecentContactService"
+        var used = if (useTopData) "RecentContactService" else "MsgService(localTop)"
         var code = -1
-        val recentService = waitForService(timeoutMs = 1_500L) { recentContactService }
-        if (recentService != null && topData != null) {
-            code = invokeOperateApi(
-                label, recentService, "setContactListTop",
-                listOf(pinned, arrayListOf(topData)),
-            )
+        if (useTopData) {
+            val recentService = waitForService(timeoutMs = 1_500L) { recentContactService }
+            if (recentService != null && topData != null) {
+                code = invokeOperateApi(
+                    label, recentService, "setContactListTop",
+                    listOf(pinned, arrayListOf(topData)),
+                )
+            }
+        } else {
+            // 群助手/设备会话等非标准最近会话：TIM 原生就是用 MsgService.setContactLocalTop。
+            code = invokeOperateApi(label, service, "setContactLocalTop", listOf(contact, pinned))
         }
         var ok = code == 0
         var readback = if (ok) pollRecentFlag(chatId, pinned, ::readPinnedFlag) else null
-        if (!ok) {
+        if (!ok && useTopData) {
             // 兜底：RecentContactService 不可用时才用 MsgService.setContactLocalTop（TIM 自己的兜底分支）。
-            used = "MsgService"
+            used = "MsgService(localTop fallback)"
             code = invokeOperateApi(label, service, "setContactLocalTop", listOf(contact, pinned))
             readback = if (code == 0) pollRecentFlag(chatId, pinned, ::readPinnedFlag) else null
             ok = code == 0 && (readback == null || readback == pinned)
@@ -22857,6 +23065,9 @@ internal class TimChatSource : ChatSource {
 
     override fun loadGroupMembers(chatId: String): List<ChatMember>? =
         TimBridge.loadGroupMembers(chatId)
+
+    override fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? =
+        TimBridge.loadGroupMemberRoles(chatId)
 }
 
 /** 宿主里的真实好友/联系人数据源。 */
@@ -23046,6 +23257,22 @@ internal class TimMessageSource : MessageSource {
     override fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean =
         TimBridge.sendImageMessage(chatId, filePath, width, height)
 
+    override fun sendImagesWithText(
+        chatId: String,
+        text: String,
+        images: List<PendingImage>,
+        replyToMsgId: Long,
+        replySenderUid: String,
+        replySourceText: String,
+    ): Boolean = TimBridge.sendImagesWithText(
+        chatId = chatId,
+        text = text,
+        images = images,
+        replyToMsgId = replyToMsgId,
+        replySenderUid = replySenderUid,
+        replySourceText = replySourceText,
+    )
+
     override fun sendFile(
         chatId: String,
         filePath: String,
@@ -23073,6 +23300,8 @@ internal class TimMessageSource : MessageSource {
         TimBridge.resendMessage(chatId, msgId)
 
     override fun requestMessageSync() = TimBridge.requestMessageSync()
+
+    override fun channelWebCookie(url: String): String? = TimBridge.channelWebCookie(url)
 
     override fun loadChatRecord(
         chatId: String,

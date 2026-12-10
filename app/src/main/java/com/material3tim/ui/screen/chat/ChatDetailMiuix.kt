@@ -161,6 +161,8 @@ import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.data.model.ChatItem
 import com.material3tim.data.model.ChatMessage
+import com.material3tim.data.model.GroupMemberRole
+import com.material3tim.data.model.groupRoleOf
 import com.material3tim.data.model.ChatPart
 import com.material3tim.data.repository.LiveProfile
 import com.material3tim.data.source.AppDataSources
@@ -203,20 +205,21 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.AddCircle
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.File
-import top.yukonga.miuix.kmp.icon.extended.Image
-import top.yukonga.miuix.kmp.icon.extended.Link
-import top.yukonga.miuix.kmp.icon.extended.Mic
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Phone
-import top.yukonga.miuix.kmp.icon.extended.Pause
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Promotions
-import top.yukonga.miuix.kmp.icon.extended.Send
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Link
+import top.yukonga.miuix.kmp.icon.symbol.Mic
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Phone
+import top.yukonga.miuix.kmp.icon.symbol.Pause
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.icon.symbol.Promotions
+import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -279,6 +282,8 @@ internal fun ChatDetailMiuix(
     newerGapActive: Boolean = false,
     newerGapBoundary: Int = -1,
     onRequestNewerMessages: () -> Unit = {},
+    /** 群成员角色映射：用于发送者昵称前的群主/管理员徽标。 */
+    memberRoles: Map<String, GroupMemberRole> = emptyMap(),
     onLoadOlder: () -> Unit = {},
     isLoadingOlder: Boolean = false,
     hasMoreOlder: Boolean = true,
@@ -617,7 +622,7 @@ internal fun ChatDetailMiuix(
                         HyperTopBarIconButton(
                             onClick = onExitSelection,
                             contentDescription = "退出多选",
-                            icon = MiuixIcons.Close,
+                            icon = MiuixIcons.Symbol.Close1.toImageVector(),
                         )
                     },
                     actions = {
@@ -695,7 +700,7 @@ internal fun ChatDetailMiuix(
                                 HyperTopBarIconButton(
                                     onClick = onBack,
                                     contentDescription = stringResource(R.string.chat_detail_back),
-                                    icon = MiuixIcons.Back,
+                                    icon = MiuixIcons.Symbol.Back.toImageVector(),
                                 )
                             }
                         },
@@ -709,13 +714,13 @@ internal fun ChatDetailMiuix(
                                     HyperTopBarIconButton(
                                         onClick = comingSoon,
                                         contentDescription = stringResource(R.string.contact_audio_call),
-                                        icon = MiuixIcons.Phone,
+                                        icon = MiuixIcons.Symbol.Phone.toImageVector(),
                                     )
                                 }
                                 HyperTopBarIconButton(
                                     onClick = onOpenInfo,
                                     contentDescription = stringResource(R.string.chat_more_actions),
-                                    icon = MiuixIcons.More,
+                                    icon = MiuixIcons.Symbol.More.toImageVector(),
                                 )
                             }
                         },
@@ -862,6 +867,7 @@ internal fun ChatDetailMiuix(
                                         plusOneMessageIds = plusOneMessageIds,
                                         failedMessageIds = failedMessageIds,
                                 onRetryFailedMessage = onRetryFailedMessage,
+                                senderRole = item.message.groupRoleOf(memberRoles),
                                     showPlusOne = showPlusOne,
                                     onPlusOne = onPlusOne,
                                         onFileClick = onFileClick,
@@ -904,6 +910,10 @@ internal fun ChatDetailMiuix(
                     imeController = imeController,
                     inputFocusRequester = chatInputFocusRequester,
                     onStartVoiceRecord = onStartVoiceRecord,
+                )
+                ChatPendingImageStrip(
+                    images = composer.pendingImages,
+                    onRemove = { composer.removePendingImage(it) },
                 )
                 }
             }
@@ -1024,6 +1034,7 @@ internal fun ChatMessageItemMiuix(
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    senderRole: GroupMemberRole? = null,
 ) {
     val message = item.message
     Column(
@@ -1062,6 +1073,7 @@ internal fun ChatMessageItemMiuix(
                 onAvatarClick = onAvatarClick,
                 isGroupChat = isGroupChat,
                 selfGroupName = selfGroupName,
+                senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
             )
         }
@@ -1088,6 +1100,7 @@ private fun MessageRowMiuix(
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    senderRole: GroupMemberRole? = null,
 ) {
     val isMe = message.isMe
     val selection = LocalMessageSelection.current
@@ -1129,28 +1142,37 @@ private fun MessageRowMiuix(
             // 群聊：别人消息按 showSenderName 显示；自己消息（bridge showSenderName=false）在群聊里同样显示昵称。
             val showSenderLabel = group.isGroupStart && if (isMe) isGroupChat else message.showSenderName
             if (showSenderLabel) {
-                Text(
-                    text = if (isMe) {
-                        // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                        message.senderName
-                            .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
-                            ?: selfGroupName
-                            ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.chat_sender_me)
-                    } else {
-                        message.senderName
-                    },
-                    fontSize = 11.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // 自己的昵称右对齐到气泡右侧（别人左对齐），间距与别人一致。
+                val senderText = if (isMe) {
+                    // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
+                    message.senderName
+                        .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
+                        ?: selfGroupName
+                        ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.chat_sender_me)
+                } else {
+                    message.senderName
+                }
+                Row(
                     modifier = if (isMe) {
                         Modifier.padding(end = 4.dp, bottom = 2.dp)
                     } else {
                         Modifier.padding(start = 4.dp, bottom = 2.dp)
                     },
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (senderRole == GroupMemberRole.OWNER || senderRole == GroupMemberRole.ADMIN) {
+                        SenderRoleBadgeMiuix(senderRole)
+                    }
+                    Text(
+                        text = senderText,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
             if (message.hasReply || message.replyToContent.isNotBlank() || message.replyToName.isNotBlank()) {
                 ReplyQuoteMiuix(message, onClick = { onReplyQuoteClick(message) })
@@ -1654,7 +1676,7 @@ private fun MultiPartBubbleMiuix(
                                                                         )
                             } else {
                                 Icon(
-                                    imageVector = MiuixIcons.Image,
+                                    imageVector = MiuixIcons.Symbol.Image.toImageVector(),
                                     contentDescription = imageLabel,
                                     tint = if (emojiPart) {
                                         colorScheme.onSurfaceVariantSummary
@@ -1739,7 +1761,7 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
             )
         } else {
             Icon(
-                imageVector = MiuixIcons.Image,
+                imageVector = MiuixIcons.Symbol.Image.toImageVector(),
                 contentDescription = stringResource(R.string.chat_image_message),
                 tint = colorScheme.onSecondaryContainer.copy(alpha = 0.9f),
                 modifier = Modifier.size(38.dp),
@@ -1844,7 +1866,7 @@ private fun FileBubbleMiuix(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = MiuixIcons.File,
+                imageVector = MiuixIcons.Symbol.File.toImageVector(),
                 contentDescription = null,
                 tint = iconTint,
                 modifier = Modifier.size(20.dp),
@@ -1890,7 +1912,7 @@ private fun FileBubbleMiuix(
                 imageVector = if (downloaded) {
                     Icons.AutoMirrored.Filled.OpenInNew
                 } else {
-                    MiuixIcons.Download
+                    MiuixIcons.Symbol.Download.toImageVector()
                 },
                 contentDescription = null,
                 tint = content.copy(alpha = 0.85f),
@@ -2039,7 +2061,7 @@ private fun VoiceBubbleMiuix(
             Spacer(Modifier.width(6.dp))
         }
         Icon(
-            imageVector = if (playing) MiuixIcons.Pause else MiuixIcons.Play,
+            imageVector = if (playing) MiuixIcons.Symbol.Pause.toImageVector() else MiuixIcons.Symbol.Play.toImageVector(),
             contentDescription = stringResource(R.string.chat_voice),
             tint = content,
             modifier = Modifier.size(24.dp),
@@ -2140,7 +2162,7 @@ private fun RedPacketBubbleMiuix(message: ChatMessage, position: ChatBubblePosit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = MiuixIcons.Promotions,
+            imageVector = MiuixIcons.Symbol.Promotions.toImageVector(),
             contentDescription = stringResource(R.string.chat_red_packet),
             tint = colorScheme.onPrimary,
             modifier = Modifier.size(30.dp),
@@ -2190,7 +2212,7 @@ private fun LinkBubbleMiuix(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = MiuixIcons.Link,
+            imageVector = MiuixIcons.Symbol.Link.toImageVector(),
             contentDescription = stringResource(R.string.chat_link_message),
             tint = content,
             modifier = Modifier.size(20.dp),
@@ -2284,7 +2306,7 @@ private fun ChatInputBarMiuix(
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
         val text = composer.text.trim()
-        if (text.isNotEmpty()) {
+        if (text.isNotEmpty() || composer.pendingImages.isNotEmpty()) {
             onSend(text)
             composer.clearText()
             composer.closePanels()
@@ -2307,7 +2329,7 @@ private fun ChatInputBarMiuix(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = MiuixIcons.Mic,
+                imageVector = MiuixIcons.Symbol.Mic.toImageVector(),
                 contentDescription = stringResource(R.string.chat_voice),
                 tint = colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(22.dp),
@@ -2409,13 +2431,13 @@ private fun ChatInputBarMiuix(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Close,
+                    imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
                     contentDescription = stringResource(R.string.chat_input_close),
                     tint = colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.size(24.dp),
                 )
             }
-            composer.text.isEmpty() -> Box(
+            composer.text.isEmpty() && composer.pendingImages.isEmpty() -> Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
@@ -2423,7 +2445,7 @@ private fun ChatInputBarMiuix(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.AddCircle,
+                    imageVector = MiuixIcons.Symbol.AddCircle.toImageVector(),
                     contentDescription = stringResource(R.string.chat_more_actions),
                     tint = colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.size(26.dp),
@@ -2438,7 +2460,7 @@ private fun ChatInputBarMiuix(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Send,
+                    imageVector = MiuixIcons.Symbol.Send.toImageVector(),
                     contentDescription = stringResource(R.string.chat_send),
                     tint = colorScheme.onPrimary,
                     modifier = Modifier.size(20.dp),
@@ -2693,7 +2715,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Play,
+                    imageVector = MiuixIcons.Symbol.Play.toImageVector(),
                     contentDescription = stringResource(R.string.chat_video_title),
                     tint = if (bitmap != null) Color.White else placeholderContent,
                     modifier = Modifier.size(if (hasMetadata) 26.dp else 18.dp),
@@ -3124,6 +3146,27 @@ private fun ForwardMenuMiuix(
             entries = entries,
             backdrop = pageBackdrop,
             onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun SenderRoleBadgeMiuix(role: GroupMemberRole) {
+    val owner = role == GroupMemberRole.OWNER
+    val container = if (owner) colorScheme.primary else colorScheme.secondaryContainer
+    val content = if (owner) colorScheme.onPrimary else colorScheme.onSecondaryContainer
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(container)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = stringResource(if (owner) R.string.chat_role_owner else R.string.chat_role_admin),
+            color = content,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            maxLines = 1,
         )
     }
 }

@@ -5,6 +5,14 @@ import androidx.compose.runtime.Immutable
 /** 消息内容片段类型（多元素混排消息用）。 */
 enum class ChatPartKind { TEXT, IMAGE }
 
+/** 输入框里待发送的图片（已复制到本地缓存并解码出尺寸）。 */
+@Immutable
+data class PendingImage(
+    val path: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
 /** 一条消息内的内容片段（用于「文本+表情+图片」等多元素混排消息，按消息内顺序排列）。 */
 @Immutable
 data class ChatPart(
@@ -226,6 +234,30 @@ data class ChatInfoData(
 
 /** 群成员角色（统一用户资料页用；与 ChatMember.isOwner/isAdmin 对应）。 */
 enum class GroupMemberRole { OWNER, ADMIN, MEMBER }
+
+/** 群成员列表 → 发送者身份映射（uid / uin / 显示名 三种 key，消息里可能只有其中一种）。 */
+fun List<ChatMember>.toGroupRoleMap(): Map<String, GroupMemberRole> = buildMap {
+    for (member in this@toGroupRoleMap) {
+        val role = when {
+            member.isOwner -> GroupMemberRole.OWNER
+            member.isAdmin -> GroupMemberRole.ADMIN
+            else -> GroupMemberRole.MEMBER
+        }
+        if (member.uid.isNotBlank()) put(member.uid, role)
+        if (member.uin.isNotBlank()) put(member.uin, role)
+        // 名称 key 仅作兜底；同名成员极少，且只在拿不到 uid/uin 时使用。
+        if (member.name.isNotBlank()) putIfAbsent("name:${member.name}", role)
+    }
+}
+
+/** 按发送者 uid/uin/显示名解析群聊消息身份；私聊或未知成员返回 null。 */
+fun ChatMessage.groupRoleOf(roles: Map<String, GroupMemberRole>): GroupMemberRole? {
+    if (roles.isEmpty()) return null
+    roles[senderUid]?.let { return it }
+    roles[senderUin]?.let { return it }
+    roles["name:$senderName"]?.let { return it }
+    return null
+}
 
 /**
  * 统一「用户资料」页数据：

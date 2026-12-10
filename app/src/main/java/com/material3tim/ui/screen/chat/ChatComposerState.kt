@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.material3tim.data.model.PendingImage
 import com.material3tim.data.source.AtTarget
 
 /** 聊天页底部当前展开的面板（表情面板 / 附件面板互斥）。 */
@@ -27,6 +28,7 @@ internal class ChatComposerState(
     text: String = "",
     panel: ChatPanel = ChatPanel.None,
     attachHintVisible: Boolean = true,
+    pendingImages: List<PendingImage> = emptyList(),
 ) {
     var text: String by mutableStateOf(text)
         private set
@@ -36,6 +38,22 @@ internal class ChatComposerState(
 
     var attachHintVisible: Boolean by mutableStateOf(attachHintVisible)
         private set
+
+    /** 输入框下方待发送的图片（选中相册图片后先预览，不立即发送）。 */
+    var pendingImages: List<PendingImage> by mutableStateOf(pendingImages)
+        private set
+
+    fun addPendingImages(images: List<PendingImage>) {
+        if (images.isNotEmpty()) pendingImages = pendingImages + images
+    }
+
+    fun removePendingImage(image: PendingImage) {
+        pendingImages = pendingImages.filterNot { it.path == image.path }
+    }
+
+    fun clearPendingImages() {
+        pendingImages = emptyList()
+    }
 
     /** 待发送的 @ 目标（@成员 / @全体成员）；发送成功后由页面清空。 */
     var atTargets: List<AtTarget> by mutableStateOf(emptyList())
@@ -150,14 +168,32 @@ internal fun rememberChatComposerState(): ChatComposerState = rememberSaveable(s
 
 private val ChatComposerStateSaver = listSaver<ChatComposerState, String>(
     save = { state ->
-        listOf(state.text, state.panel.name, state.attachHintVisible.toString())
+        listOf(
+            state.text,
+            state.panel.name,
+            state.attachHintVisible.toString(),
+            state.pendingImages.joinToString("\u0001") { "${it.path}\u0002${it.width}\u0002${it.height}" },
+        )
     },
     restore = { values ->
+        val pending = values.getOrElse(3) { "" }
+            .split("\u0001")
+            .mapNotNull { entry ->
+                if (entry.isBlank()) return@mapNotNull null
+                val parts = entry.split("\u0002")
+                val path = parts.getOrNull(0).orEmpty()
+                if (path.isBlank()) null else PendingImage(
+                    path = path,
+                    width = parts.getOrNull(1)?.toIntOrNull() ?: 0,
+                    height = parts.getOrNull(2)?.toIntOrNull() ?: 0,
+                )
+            }
         ChatComposerState(
             text = values.getOrElse(0) { "" },
             panel = runCatching { ChatPanel.valueOf(values.getOrElse(1) { ChatPanel.None.name }) }
                 .getOrDefault(ChatPanel.None),
             attachHintVisible = values.getOrElse(2) { "true" }.toBoolean(),
+            pendingImages = pending,
         )
     },
 )

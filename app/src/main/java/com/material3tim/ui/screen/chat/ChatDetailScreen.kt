@@ -60,6 +60,8 @@ import com.material3tim.data.model.ChatItem
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.DataLine
 import com.material3tim.data.model.ChatMember
+import com.material3tim.data.model.GroupMemberRole
+import com.material3tim.data.model.toGroupRoleMap
 import com.material3tim.data.model.CustomEmoji
 import com.material3tim.data.model.SuperEmojiItem
 import com.material3tim.data.model.SystemFaceItem
@@ -192,11 +194,17 @@ private fun reconcileOptimisticMessages(
             remaining.removeAll { it.chatRecordMsgId == local.chatRecordMsgId }
             local
         } else {
+            val localHasImagePart = local.parts.any {
+                it.kind == com.material3tim.data.model.ChatPartKind.IMAGE
+            }
             val index = remaining.indexOfFirst { candidate ->
                 candidate.isMe &&
                     kotlin.math.abs(candidate.timestampMs - local.timestampMs) < 120_000L &&
                     (
                         candidate.content == local.content ||
+                            (localHasImagePart && candidate.parts.any {
+                                it.kind == com.material3tim.data.model.ChatPartKind.IMAGE
+                            }) ||
                             (candidate.type == local.type &&
                                 (local.type == ChatMessageType.SUPER_EMOJI ||
                                     local.type == ChatMessageType.SYS_FACE))
@@ -863,18 +871,31 @@ private fun ChatDetailContent(
         }
     }
 
+    // 输入文字 / 当前展开的面板 / 待发送图片在两种 UI 模式之间共享。
+    val composer = rememberChatComposerState()
     /**
      * 单张图片的复制 + 解码 + 回显发送（suspend 版本，供多选顺序循环直接 await）。
      * copyUriToCache / decodeImageSize 是阻塞 IO/CPU，放 IO 线程；sendPickedMedia 内部要改 Compose 状态，
      * 留在主线程（withContext 返回后回到 Compose scope 的 Main）。
      */
-    suspend fun copyAndSendPickedImage(
+    /** 相册/拍照选中的图片：复制到缓存并解码尺寸后，先放进输入框下方预览，等用户按发送。 */
+    suspend fun copyAndStagePickedImage(
         uri: Uri,
         fallbackName: String = "image_${System.currentTimeMillis()}.jpg",
     ) {
         val file = withContext(Dispatchers.IO) { copyUriToCache(context, uri, fallbackName) } ?: return
         val size = withContext(Dispatchers.IO) { decodeImageSize(file) }
-        sendPickedMedia("image", file, size.first, size.second)
+        composer.addPendingImages(
+            listOf(
+                com.material3tim.data.model.PendingImage(
+                    path = file.absolutePath,
+                    width = size.first,
+                    height = size.second,
+                ),
+            ),
+        )
+        // 收起附件面板，让输入框下方的待发送图片预览可见。
+        composer.closePanels()
     }
 
     /**
@@ -973,7 +994,7 @@ private fun ChatDetailContent(
     /** 单张图片入口（拍照回调等）：内部切后台复制/解码，主线程调用点无需改动。 */
     fun handlePickedImage(uri: Uri) {
         scope.launch {
-            copyAndSendPickedImage(uri)
+            copyAndStagePickedImage(uri)
         }
     }
 
@@ -1053,7 +1074,7 @@ private fun ChatDetailContent(
                 } else {
                     // 文件名带 nanoTime + 索引，避免多张图同一毫秒被覆盖
                     //（fallbackName 仅在没有显示名时生效）。
-                    copyAndSendPickedImage(uri, "image_${System.nanoTime()}_$index.jpg")
+                    copyAndStagePickedImage(uri, "image_${System.nanoTime()}_$index.jpg")
                 }
             }
         }
@@ -1175,7 +1196,6 @@ private fun ChatDetailContent(
     }
 
     // 输入文字 / 当前展开的面板在两种 UI 模式之间共享。
-    val composer = rememberChatComposerState()
     // 左滑引用：当前正在回复的消息（null 表示普通发送）
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
 
@@ -1363,6 +1383,10 @@ private fun ChatDetailContent(
     var atMembersLoading by remember(chat.id) { mutableStateOf(false) }
     var atMembersFailed by remember(chat.id) { mutableStateOf(false) }
     var canRecallOthers by remember(chat.id) { mutableStateOf(false) }
+    // 群成员角色：消息发送者昵称前的「群主 / 管理员」徽标（进入群聊时加载一次，成员事件时刷新）。
+    var memberRoles by remember(chat.id) {
+        mutableStateOf<Map<String, GroupMemberRole>>(emptyMap())
+    }
     // @ 面板按需强制拉全量成员（loadGroupMembers），避免必须先打开群成员页。
     val onRequestAtMembers: () -> Unit = {
         if (chat.isGroup && !atMembersLoading) {
@@ -1392,6 +1416,12 @@ private fun ChatDetailContent(
         canRecallOthers = withContext(Dispatchers.IO) {
             AppDataSources.messageSource?.canRecallOthers(chat.id) ?: false
         }
+        // canRecallOthers 已经触发过一次成员查询（并写入缓存），这里直接复用缓存取角色映射。
+        memberRoles = withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.chatSource?.loadGroupMemberRoles(chat.id)
+            }.getOrNull()
+        }.orEmpty()
     }
     // 群成员缓存刷新（LiveEvents MEMBERS）时同步 @ 面板成员。
     LaunchedEffect(chat.id) {
@@ -1406,6 +1436,7 @@ private fun ChatDetailContent(
                 if (!refreshed.isNullOrEmpty()) {
                     atMembers = refreshed
                     atMembersFailed = false
+                    memberRoles = refreshed.toGroupRoleMap()
                 }
             }
         }
@@ -1590,6 +1621,37 @@ private fun ChatDetailContent(
                 when {
                     message.chatRecordMsgId != 0L ->
                         source?.resendMessage(chat.id, message.chatRecordMsgId) == true
+                    // 文字 + 图片复合消息（乐观消息只有 parts、没有单图 imagePath）：按 parts 重建。
+                    message.parts.any {
+                        it.kind == com.material3tim.data.model.ChatPartKind.IMAGE &&
+                            !it.imagePath.isNullOrBlank()
+                    } && message.imagePath == null -> {
+                        val images = message.parts.mapNotNull { part ->
+                            val path = part.imagePath
+                            if (part.kind == com.material3tim.data.model.ChatPartKind.IMAGE &&
+                                !path.isNullOrBlank()
+                            ) {
+                                com.material3tim.data.model.PendingImage(
+                                    path = path,
+                                    width = part.imageWidth,
+                                    height = part.imageHeight,
+                                )
+                            } else {
+                                null
+                            }
+                        }
+                        val text = message.parts
+                            .filter { it.kind == com.material3tim.data.model.ChatPartKind.TEXT }
+                            .joinToString("") { it.text }
+                        source?.sendImagesWithText(
+                            chatId = chat.id,
+                            text = text,
+                            images = images,
+                            replyToMsgId = message.replyToMsgId,
+                            replySenderUid = message.replyToSenderUid,
+                            replySourceText = message.replyToContent,
+                        ) == true
+                    }
                     message.type == ChatMessageType.IMAGE && message.isEmojiImage &&
                         !message.mediaPath.isNullOrBlank() ->
                         source?.sendCustomEmoji(chat.id, message.mediaPath) == true
@@ -1641,7 +1703,91 @@ private fun ChatDetailContent(
             }
         }
     }
-    val onSend: (String) -> Unit = { raw ->
+    val onSend: (String) -> Unit = send@{ raw ->
+        // 图片 + 文字复合消息：待发送图片优先，输入框文字作为同一个 MsgRecord 的 TextElement。
+        val pendingImages = composer.pendingImages
+        if (pendingImages.isNotEmpty()) {
+            val text = raw.trim()
+            val target = replyTarget
+            replyTarget = null
+            localSeq += 1
+            val localMessageId = "local_${localSeq}"
+            val selfProfile = ChatRepository.profile
+            val previousSelf = baseMessages.asReversed().firstOrNull {
+                it.isMe && !it.senderAvatarPath.isNullOrBlank()
+            }
+            val selfAvatarPath = previousSelf?.senderAvatarPath
+                ?: selfProfile.avatarPath
+                ?: com.material3tim.data.repository.LiveProfile.peek()?.avatarPath
+            val imageOnlySingle = text.isEmpty() && pendingImages.size == 1
+            val parts = buildList {
+                if (text.isNotEmpty()) {
+                    add(com.material3tim.data.model.ChatPart(
+                        kind = com.material3tim.data.model.ChatPartKind.TEXT,
+                        text = text,
+                    ))
+                }
+                pendingImages.forEach { image ->
+                    add(com.material3tim.data.model.ChatPart(
+                        kind = com.material3tim.data.model.ChatPartKind.IMAGE,
+                        imagePath = image.path,
+                        imageWidth = image.width,
+                        imageHeight = image.height,
+                    ))
+                }
+            }
+            val firstImage = pendingImages.first()
+            localMessages = localMessages + ChatMessage(
+                id = localMessageId,
+                chatId = chat.id,
+                senderName = meName,
+                senderSeed = previousSelf?.senderSeed ?: selfProfile.avatarSeed,
+                senderAvatarPath = selfAvatarPath,
+                isMe = true,
+                type = ChatMessageType.IMAGE,
+                content = text.ifBlank { "[图片]" },
+                timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                isRead = true,
+                imagePath = if (imageOnlySingle) firstImage.path else null,
+                imageWidth = if (imageOnlySingle) firstImage.width else 0,
+                imageHeight = if (imageOnlySingle) firstImage.height else 0,
+                mediaPath = if (imageOnlySingle) firstImage.path else null,
+                parts = if (imageOnlySingle) emptyList() else parts,
+                sendState = com.material3tim.data.model.ChatSendState.SENDING,
+                replyToName = target?.senderName.orEmpty(),
+                replyToContent = target?.content.orEmpty(),
+                replyToMsgId = target?.chatRecordMsgId ?: 0L,
+                replyToSenderUid = target?.senderUid.orEmpty(),
+                timestampMs = System.currentTimeMillis(),
+            )
+            composer.clearPendingImages()
+            composer.clearAtTargets()
+            if (liveMessages) {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        val source = AppDataSources.messageSource
+                        source?.sendImagesWithText(
+                            chatId = chat.id,
+                            text = text,
+                            images = pendingImages,
+                            replyToMsgId = target?.chatRecordMsgId ?: 0L,
+                            replySenderUid = target?.senderUid.orEmpty(),
+                            replySourceText = (target?.content ?: "").take(200),
+                        ) ?: false
+                    }
+                    if (!ok) {
+                        failedLocalMessageIds = failedLocalMessageIds + localMessageId
+                    } else {
+                        delay(300)
+                        loadLatestMessagesPage()
+                        withContext(Dispatchers.IO) {
+                            com.material3tim.data.repository.LiveChats.refresh()
+                        }
+                    }
+                }
+            }
+            return@send
+        }
         val text = raw.trim()
         if (text.isNotEmpty()) {
             val target = replyTarget
@@ -1795,6 +1941,7 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            memberRoles = memberRoles,
             newerGapActive = hasNewerGap,
             newerGapBoundary = olderMessages.size,
             onRequestNewerMessages = onRequestNewerMessages,
@@ -1857,6 +2004,7 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            memberRoles = memberRoles,
             newerGapActive = hasNewerGap,
             newerGapBoundary = olderMessages.size,
             onRequestNewerMessages = onRequestNewerMessages,

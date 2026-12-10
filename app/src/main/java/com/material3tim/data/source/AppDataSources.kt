@@ -5,7 +5,9 @@ import com.material3tim.data.model.GroupAssistantData
 import com.material3tim.data.model.GroupNotice
 import com.material3tim.data.model.ChatItem
 import com.material3tim.data.model.ChatMessage
+import com.material3tim.data.model.PendingImage
 import com.material3tim.data.model.ChatMember
+import com.material3tim.data.model.GroupMemberRole
 import com.material3tim.data.model.ContactDetail
 import com.material3tim.data.model.ContactItem
 import com.material3tim.data.model.AddFriendGroup
@@ -55,6 +57,9 @@ interface ChatSource {
      * 独立 App 默认 null；失败 null。IO 线程调用。
      */
     fun loadGroupMembers(chatId: String): List<ChatMember>? = null
+
+    /** 群成员角色映射（用于消息发送者「群主/管理员」徽标）；失败 null。IO 线程调用。 */
+    fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? = null
 }
 
 /** @ 目标：[isAll]=true 表示 @全体成员（[uid] 为空）。[display] 是插入到文本里的「@昵称 」片段。 */
@@ -199,6 +204,9 @@ interface MessageSource {
      */
     fun sendPlusOne(chatId: String, msgId: Long): Boolean = false
 
+    /** 读取 TIM 内置浏览器（TBS/X5）里指定 URL 的登录 Cookie，用于我们自己的 WebView 复用登录态。 */
+    fun channelWebCookie(url: String): String? = null
+
     /** 请求 TIM 内核拉取离线消息（登录后/下拉刷新时调用，对应 TIM 自己的 startMsgSync）。 */
     fun requestMessageSync() {}
 
@@ -228,6 +236,19 @@ interface MessageSource {
     fun canRecallOthers(chatId: String): Boolean = false
 
     /** 发送本地图片（相册选择 / 拍照得到的文件）。 */
+    /**
+     * 发送「文字 + 多图」复合消息（一个 MsgRecord 内多个元素）。
+     * [text] 为空则仅图片；[images] 为空则退化为普通文本发送。
+     */
+    fun sendImagesWithText(
+        chatId: String,
+        text: String,
+        images: List<com.material3tim.data.model.PendingImage>,
+        replyToMsgId: Long = 0L,
+        replySenderUid: String = "",
+        replySourceText: String = "",
+    ): Boolean = false
+
     fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean
 
     /** 发送本地文件（系统文件选择器得到的文件）。 */

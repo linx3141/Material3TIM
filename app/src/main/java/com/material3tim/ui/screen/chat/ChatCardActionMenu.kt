@@ -45,11 +45,12 @@ import com.material3tim.ui.component.miuix.glass.GlassMenuEntry
 import com.material3tim.ui.component.miuix.glass.LocalGlassMenu
 import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Delete as MiuixDeleteIcon
-import top.yukonga.miuix.kmp.icon.extended.Email
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Pin
-import top.yukonga.miuix.kmp.icon.extended.Unpin
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Delete as MiuixDeleteIcon
+import top.yukonga.miuix.kmp.icon.symbol.Email
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Unpin
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -218,13 +219,16 @@ private fun chatCardMenuEntries(
 ): List<ChatCardMenuEntry> {
     val pinned = chat.isPinned
     val unread = chat.unreadCount > 0
+    val pinEntry = ChatCardMenuEntry(
+        label = stringResource(if (pinned) R.string.chat_card_unpin else R.string.chat_card_pin),
+        icon = if (pinned) unpinIcon else pinIcon,
+        isDelete = false,
+        onClick = { onAction(if (pinned) ChatCardAction.Unpin else ChatCardAction.Pin) },
+    )
+    // 频道入口是本地伪会话：只提供置顶/取消置顶（标已读/删除对假会话无意义）。
+    if (chat.id == ChannelEntryChatId) return listOf(pinEntry)
     return listOf(
-        ChatCardMenuEntry(
-            label = stringResource(if (pinned) R.string.chat_card_unpin else R.string.chat_card_pin),
-            icon = if (pinned) unpinIcon else pinIcon,
-            isDelete = false,
-            onClick = { onAction(if (pinned) ChatCardAction.Unpin else ChatCardAction.Pin) },
-        ),
+        pinEntry,
         ChatCardMenuEntry(
             label = stringResource(if (unread) R.string.chat_card_mark_read else R.string.chat_card_mark_unread),
             icon = if (unread) markReadIcon else markUnreadIcon,
@@ -317,11 +321,11 @@ private fun MiuixChatCardMenu(
     }
     val entries = chatCardMenuEntries(
         chat = chat,
-        pinIcon = MiuixIcons.Pin,
-        unpinIcon = MiuixIcons.Unpin,
-        markUnreadIcon = MiuixIcons.Email,
-        markReadIcon = MiuixIcons.Ok,
-        deleteIcon = MiuixIcons.MiuixDeleteIcon,
+        pinIcon = MiuixIcons.Symbol.Pin.toImageVector(),
+        unpinIcon = MiuixIcons.Symbol.Unpin.toImageVector(),
+        markUnreadIcon = MiuixIcons.Symbol.Email.toImageVector(),
+        markReadIcon = MiuixIcons.Symbol.Ok.toImageVector(),
+        deleteIcon = MiuixIcons.Symbol.MiuixDeleteIcon.toImageVector(),
         onAction = onAction,
     )
     // 长按后 show 变 true：先等一帧，让 1dp 锚点 Box 移动到本次长按点并完成测量上报，

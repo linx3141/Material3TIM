@@ -174,6 +174,8 @@ import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.data.model.ChatItem
 import com.material3tim.data.model.ChatMessage
+import com.material3tim.data.model.GroupMemberRole
+import com.material3tim.data.model.groupRoleOf
 import com.material3tim.data.model.ChatPart
 import com.material3tim.data.repository.LiveProfile
 import com.material3tim.data.source.AppDataSources
@@ -261,6 +263,8 @@ internal fun ChatDetailMaterial(
     newerGapActive: Boolean = false,
     newerGapBoundary: Int = -1,
     onRequestNewerMessages: () -> Unit = {},
+    /** 群成员角色映射：用于发送者昵称前的群主/管理员徽标。 */
+    memberRoles: Map<String, GroupMemberRole> = emptyMap(),
     onLoadOlder: () -> Unit = {},
     isLoadingOlder: Boolean = false,
     hasMoreOlder: Boolean = true,
@@ -759,6 +763,7 @@ internal fun ChatDetailMaterial(
                                 showPlusOne = showPlusOne,
                                 failedMessageIds = failedMessageIds,
                                 onRetryFailedMessage = onRetryFailedMessage,
+                                senderRole = item.message.groupRoleOf(memberRoles),
                                 onPlusOne = onPlusOne,
                                 onFileClick = onFileClick,
                                 downloadingFileMsgId = downloadingFileMsgId,
@@ -799,6 +804,10 @@ internal fun ChatDetailMaterial(
                 imeController = imeController,
                 inputFocusRequester = chatInputFocusRequester,
                 onStartVoiceRecord = onStartVoiceRecord,
+            )
+            ChatPendingImageStrip(
+                images = composer.pendingImages,
+                onRemove = { composer.removePendingImage(it) },
             )
             }
         }
@@ -952,6 +961,7 @@ internal fun ChatMessageItemMaterial(
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    senderRole: GroupMemberRole? = null,
 ) {
     val message = item.message
     Column(
@@ -990,6 +1000,7 @@ internal fun ChatMessageItemMaterial(
                 onAvatarClick = onAvatarClick,
                 isGroupChat = isGroupChat,
                 selfGroupName = selfGroupName,
+                senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
             )
         }
@@ -1016,6 +1027,7 @@ private fun MessageRowMaterial(
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    senderRole: GroupMemberRole? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
@@ -1058,28 +1070,37 @@ private fun MessageRowMaterial(
             // 群聊：别人消息按 showSenderName 显示；自己消息（bridge showSenderName=false）在群聊里同样显示昵称。
             val showSenderLabel = group.isGroupStart && if (isMe) isGroupChat else message.showSenderName
             if (showSenderLabel) {
-                Text(
-                    text = if (isMe) {
-                        // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                        message.senderName
-                            .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
-                            ?: selfGroupName
-                            ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.chat_sender_me)
-                    } else {
-                        message.senderName
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // 自己的昵称右对齐到气泡右侧（别人左对齐），间距与别人一致。
+                val senderText = if (isMe) {
+                    // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
+                    message.senderName
+                        .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
+                        ?: selfGroupName
+                        ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.chat_sender_me)
+                } else {
+                    message.senderName
+                }
+                Row(
                     modifier = if (isMe) {
                         Modifier.padding(end = 4.dp, bottom = 2.dp)
                     } else {
                         Modifier.padding(start = 4.dp, bottom = 2.dp)
                     },
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (senderRole == GroupMemberRole.OWNER || senderRole == GroupMemberRole.ADMIN) {
+                        SenderRoleBadgeMaterial(senderRole)
+                    }
+                    Text(
+                        text = senderText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
             if (message.hasReply || message.replyToContent.isNotBlank() || message.replyToName.isNotBlank()) {
                 ReplyQuoteMaterial(message, onClick = { onReplyQuoteClick(message) })
@@ -2233,7 +2254,7 @@ private fun ChatInputBarMaterial(
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
         val text = composer.text.trim()
-        if (text.isNotEmpty()) {
+        if (text.isNotEmpty() || composer.pendingImages.isNotEmpty()) {
             onSend(text)
             composer.clearText()
             composer.closePanels()
@@ -2364,7 +2385,7 @@ private fun ChatInputBarMaterial(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            composer.text.isEmpty() -> IconButton(
+            composer.text.isEmpty() && composer.pendingImages.isEmpty() -> IconButton(
                 onClick = onAttachClick,
                 modifier = Modifier.size(44.dp),
             ) {
@@ -2962,5 +2983,32 @@ private fun ChatFabMaterial(onClick: () -> Unit, content: @Composable () -> Unit
         tonalElevation = 0.dp,
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+@Composable
+private fun SenderRoleBadgeMaterial(role: GroupMemberRole) {
+    val owner = role == GroupMemberRole.OWNER
+    val container = if (owner) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val content = if (owner) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = RoundedCornerShape(5.dp),
+    ) {
+        Text(
+            text = stringResource(if (owner) R.string.chat_role_owner else R.string.chat_role_admin),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+        )
     }
 }
