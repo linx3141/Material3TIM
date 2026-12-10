@@ -169,6 +169,40 @@ fun ChatPagerMiuix(
         onDispose { actions.onListScrollStateChange(false) }
     }
 
+    // 顶到列表最上方时，会话顺序变化（有人发消息 → 该会话移到最前）会把旧的 top item
+    // 锚到 index 1，新 item 被 LazyColumn 保持在列表上方（视觉上“跳到 -1”）。
+    // M3E 有分组标题作为首项，不会出现该锚点问题；Miuix 这里在“原本在顶部”时把滚动补回 0，
+    // 让新顺序正常显示为 B 0 / A 1，而不是让 B 卡在视口上方。
+    val latestChatsForTopAnchor = rememberUpdatedState(uiState.chats)
+    var lastTopChatId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lazyListState) {
+        snapshotFlow {
+            lazyListState.firstVisibleItemIndex to lazyListState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            if (index == 0 && offset == 0) {
+                lastTopChatId = latestChatsForTopAnchor.value.firstOrNull()?.id
+            }
+        }
+    }
+    LaunchedEffect(uiState.chats) {
+        if (uiState.isRefreshing) return@LaunchedEffect
+        // 等 LazyColumn 完成锚定后再判断；锚定结果通常是旧首项落到 index 1、offset 0。
+        androidx.compose.runtime.withFrameNanos { }
+        if (
+            lazyListState.firstVisibleItemIndex == 1 &&
+            lazyListState.firstVisibleItemScrollOffset == 0
+        ) {
+            val previousTop = lastTopChatId
+            val newTop = uiState.chats.firstOrNull()?.id
+            val anchoredItem = uiState.chats.getOrNull(1)?.id
+            if (previousTop != null && newTop != null &&
+                newTop != previousTop && anchoredItem == previousTop
+            ) {
+                lazyListState.scrollToItem(0)
+            }
+        }
+    }
+
     // 底栏重复点「消息」：跳到下一个未读会话（排除免打扰，与角标口径一致），最后一个之后循环回第一个。
     val jumpRequests by ChatListJumpRequests.requests.collectAsStateWithLifecycle()
     var lastHandledJumpRequest by remember { mutableStateOf(0L) }
@@ -238,6 +272,10 @@ fun ChatPagerMiuix(
                 title = stringResource(R.string.chats),
                 scrollBehavior = scrollBehavior,
                 expandable = false,
+                // 首页顶栏的 Glass band 固定开启：此前 band 完全由 scrollBehavior.contentOffset
+                // 决定，列表在顶部被消息刷新重新锚定后 contentOffset 抖动会让玻璃 band 直接淡出，
+                // 表现为「回到首页/消息刷新后顶栏模糊消失」。固定 scrolled=true 保持毛玻璃常驻。
+                isContentScrolled = true,
                 modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                 backdrop = backdrop,
                 actions = {
