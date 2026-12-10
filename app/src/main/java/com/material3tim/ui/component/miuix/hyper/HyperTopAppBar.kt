@@ -65,6 +65,9 @@ fun HyperTopAppBar(
         GlassTopAppBar(
             title = title,
             modifier = modifier,
+            // GlassTopAppBar 默认只画半透明 band（progressiveBlur=false）；
+            // 开启后才会对页面 backdrop 做 progressive texture blur，HyperOS 4 的毛玻璃顶栏必须开启。
+            progressiveBlur = true,
             isContentScrolled = contentScrolled,
             expandable = expandable,
             subtitle = subtitle,
