@@ -96,7 +96,8 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -264,7 +265,7 @@ internal fun ChatMembersMiuix(
                     HyperTopBarIconButton(
                         onClick = onBack,
                         contentDescription = stringResource(R.string.chat_detail_back),
-                        icon = MiuixIcons.Back,
+                        icon = MiuixIcons.Symbol.Back.toImageVector(),
                     )
                 },
                 bottomContent = {

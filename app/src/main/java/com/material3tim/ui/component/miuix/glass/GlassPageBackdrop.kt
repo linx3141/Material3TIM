@@ -28,8 +28,5 @@ val LocalPageBackdrop = compositionLocalOf<Backdrop?> { null }
 fun rememberPageBackdrop(enabled: Boolean): LayerBackdrop? {
     if (!enabled || !isRuntimeShaderSupported()) return null
     val surface = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = surface)
 }

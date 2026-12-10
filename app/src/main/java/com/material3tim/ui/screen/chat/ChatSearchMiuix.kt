@@ -65,9 +65,10 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarGlassButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.basic.SearchCleanup
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -105,7 +106,7 @@ internal fun ChatSearchMiuix(
                         // 顶栏按钮跟随顶栏风格：HyperTopBarGlassButton 自动选择玻璃圆钮 / 普通 IconButton。
                         HyperTopBarGlassButton(onClick = onBack) {
                             Icon(
-                                imageVector = MiuixIcons.Back,
+                                imageVector = MiuixIcons.Symbol.Back.toImageVector(),
                                 contentDescription = stringResource(R.string.chat_detail_back),
                                 tint = colorScheme.onSurface,
                             )
@@ -227,7 +228,7 @@ private fun ChatSearchFieldMiuix(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = MiuixIcons.Basic.Search,
+                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 tint = colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(18.dp),
@@ -269,7 +270,7 @@ private fun ChatSearchFieldMiuix(
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Basic.SearchCleanup,
+                        imageVector = MiuixIcons.Symbol.SearchBoxClear.toImageVector(),
                         contentDescription = stringResource(R.string.search_clear),
                         tint = colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(18.dp),

@@ -76,11 +76,12 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.AddCircle
-import top.yukonga.miuix.kmp.icon.extended.Community
-import top.yukonga.miuix.kmp.icon.extended.Contacts
-import top.yukonga.miuix.kmp.icon.extended.Pin
-import top.yukonga.miuix.kmp.icon.extended.Promotions
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.Community
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Promotions
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -93,10 +94,10 @@ private data class ContactQuickEntryMiuix(
 
 @Composable
 private fun rememberMiuixQuickEntries(): List<ContactQuickEntryMiuix> = listOf(
-    ContactQuickEntryMiuix(R.string.contacts_new_friends, MiuixIcons.Contacts, Route.NewFriends),
-    ContactQuickEntryMiuix(R.string.contacts_group_chats, MiuixIcons.Community, Route.GroupChats),
-    ContactQuickEntryMiuix(R.string.contacts_tags, MiuixIcons.Pin, Route.Tags),
-    ContactQuickEntryMiuix(R.string.contacts_official, MiuixIcons.Promotions, Route.OfficialAccounts),
+    ContactQuickEntryMiuix(R.string.contacts_new_friends, MiuixIcons.Symbol.Contacts.toImageVector(), Route.NewFriends),
+    ContactQuickEntryMiuix(R.string.contacts_group_chats, MiuixIcons.Symbol.Community.toImageVector(), Route.GroupChats),
+    ContactQuickEntryMiuix(R.string.contacts_tags, MiuixIcons.Symbol.Pin.toImageVector(), Route.Tags),
+    ContactQuickEntryMiuix(R.string.contacts_official, MiuixIcons.Symbol.Promotions.toImageVector(), Route.OfficialAccounts),
 )
 
 /**
@@ -140,7 +141,7 @@ fun ContactsPagerMiuix(
                     HyperTopBarIconButton(
                         onClick = onFeatureComingSoon,
                         contentDescription = stringResource(R.string.contacts_add_friend),
-                        icon = MiuixIcons.AddCircle,
+                        icon = MiuixIcons.Symbol.AddCircle.toImageVector(),
                     )
                 },
                 bottomContent = {

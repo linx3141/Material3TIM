@@ -63,7 +63,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -74,14 +74,15 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.AddFolder
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.icon.extended.UploadCloud
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.AddFolder
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
 /**
@@ -112,26 +113,26 @@ internal fun GroupFilesMiuix(
                     HyperTopBarIconButton(
                         onClick = onBack,
                         contentDescription = stringResource(R.string.chat_detail_back),
-                        icon = MiuixIcons.Back,
+                        icon = MiuixIcons.Symbol.Back.toImageVector(),
                     )
                 },
                 actions = {
                     HyperTopBarIconButton(
                         onClick = onRefresh,
                         contentDescription = stringResource(R.string.group_files_refresh),
-                        icon = MiuixIcons.Refresh,
+                        icon = MiuixIcons.Symbol.Refresh.toImageVector(),
                     )
                     if (state.canManage) {
                         if (state.manageMode) {
                             HyperTopBarIconButton(
                                 onClick = onPickUpload,
                                 contentDescription = stringResource(R.string.group_files_upload),
-                                icon = MiuixIcons.UploadCloud,
+                                icon = MiuixIcons.Symbol.UploadCloud.toImageVector(),
                             )
                             HyperTopBarIconButton(
                                 onClick = state::showCreateFolder,
                                 contentDescription = stringResource(R.string.group_files_new_folder),
-                                icon = MiuixIcons.AddFolder,
+                                icon = MiuixIcons.Symbol.AddFolder.toImageVector(),
                             )
                             TextButton(
                                 text = stringResource(R.string.group_files_done),
@@ -180,7 +181,7 @@ internal fun GroupFilesMiuix(
                     label = stringResource(R.string.group_files_search_hint),
                     leadingIcon = {
                         Icon(
-                            imageVector = MiuixIcons.Basic.Search,
+                            imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                             contentDescription = null,
                             tint = colorScheme.onSurfaceContainerHigh,
                             modifier = Modifier
@@ -392,7 +393,7 @@ private fun GroupFilesFolderRowMiuix(
                 Spacer(Modifier.width(6.dp))
             }
             Icon(
-                imageVector = MiuixIcons.Folder,
+                imageVector = MiuixIcons.Symbol.Folder.toImageVector(),
                 contentDescription = null,
                 tint = colorScheme.primary,
                 modifier = Modifier.size(26.dp),
@@ -417,7 +418,7 @@ private fun GroupFilesFolderRowMiuix(
                 }
             }
             Icon(
-                imageVector = MiuixIcons.ChevronForward,
+                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 tint = colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(18.dp),
@@ -505,7 +506,7 @@ private fun GroupFilesFileRowMiuix(state: GroupFilesState, entry: GroupFileEntry
                 }
                 else -> IconButton(onClick = { state.download(entry) }) {
                     Icon(
-                        imageVector = MiuixIcons.Download,
+                        imageVector = MiuixIcons.Symbol.Download.toImageVector(),
                         contentDescription = stringResource(R.string.group_files_download),
                         tint = colorScheme.primary,
                     )
@@ -643,7 +644,7 @@ private fun GroupFilesDialogsMiuix(state: GroupFilesState, backdrop: Backdrop?) 
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = MiuixIcons.Folder,
+                                imageVector = MiuixIcons.Symbol.Folder.toImageVector(),
                                 contentDescription = null,
                                 tint = colorScheme.primary,
                                 modifier = Modifier.size(18.dp),

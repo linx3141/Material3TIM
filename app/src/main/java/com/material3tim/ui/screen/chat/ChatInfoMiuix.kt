@@ -77,15 +77,16 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Pin
-import top.yukonga.miuix.kmp.icon.extended.RemoveContact
-import top.yukonga.miuix.kmp.icon.extended.Report
-import top.yukonga.miuix.kmp.icon.extended.VolumeOff
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.RemoveContact
+import top.yukonga.miuix.kmp.icon.symbol.Report
+import top.yukonga.miuix.kmp.icon.symbol.VolumeOff
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -271,7 +272,7 @@ internal fun ChatInfoMiuix(
                     HyperTopBarIconButton(
                         onClick = onBack,
                         contentDescription = stringResource(R.string.chat_detail_back),
-                        icon = MiuixIcons.Back,
+                        icon = MiuixIcons.Symbol.Back.toImageVector(),
                     )
                 },
             )
@@ -365,7 +366,7 @@ internal fun ChatInfoMiuix(
                                 title = stringResource(R.string.group_files_title),
                                 startAction = {
                                     Icon(
-                                        imageVector = MiuixIcons.Folder,
+                                        imageVector = MiuixIcons.Symbol.Folder.toImageVector(),
                                         contentDescription = null,
                                         tint = colorScheme.onBackground,
                                         modifier = Modifier.padding(end = 6.dp),
@@ -382,7 +383,7 @@ internal fun ChatInfoMiuix(
                             title = stringResource(R.string.chat_info_pin),
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Pin,
+                                    imageVector = MiuixIcons.Symbol.Pin.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.onBackground,
                                     modifier = Modifier.padding(end = 6.dp),
@@ -395,7 +396,7 @@ internal fun ChatInfoMiuix(
                             title = stringResource(R.string.chat_info_mute),
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.VolumeOff,
+                                    imageVector = MiuixIcons.Symbol.VolumeOff.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.onBackground,
                                     modifier = Modifier.padding(end = 6.dp),
@@ -409,7 +410,7 @@ internal fun ChatInfoMiuix(
                                 title = stringResource(R.string.group_manage_all_mute),
                                 startAction = {
                                     Icon(
-                                        imageVector = MiuixIcons.VolumeOff,
+                                        imageVector = MiuixIcons.Symbol.VolumeOff.toImageVector(),
                                         contentDescription = null,
                                         tint = colorScheme.onBackground,
                                         modifier = Modifier.padding(end = 6.dp),
@@ -440,7 +441,7 @@ internal fun ChatInfoMiuix(
                             title = stringResource(R.string.chat_info_search_history),
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Basic.Search,
+                                    imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.onBackground,
                                     modifier = Modifier.padding(end = 6.dp),
@@ -452,7 +453,7 @@ internal fun ChatInfoMiuix(
                             title = stringResource(R.string.chat_info_clear),
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Delete,
+                                    imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.onBackground,
                                     modifier = Modifier.padding(end = 6.dp),
@@ -464,7 +465,7 @@ internal fun ChatInfoMiuix(
                             title = stringResource(R.string.chat_info_report),
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Report,
+                                    imageVector = MiuixIcons.Symbol.Report.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.onBackground,
                                     modifier = Modifier.padding(end = 6.dp),
@@ -482,7 +483,7 @@ internal fun ChatInfoMiuix(
                             ),
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.RemoveContact,
+                                    imageVector = MiuixIcons.Symbol.RemoveContact.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.error,
                                     modifier = Modifier.padding(end = 6.dp),
@@ -786,7 +787,7 @@ private fun ChatInfoNoticeMiuix(notice: String, onClick: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = MiuixIcons.ChevronForward,
+                    imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                     contentDescription = null,
                     tint = colorScheme.onSurfaceVariantSummary,
                 )

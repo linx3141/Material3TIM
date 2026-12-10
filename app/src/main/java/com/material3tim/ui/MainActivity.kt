@@ -241,10 +241,7 @@ fun MainScreen(
         enableBlur && uiMode == UiMode.Miuix && !enableFloatingBottomBar,
     )
 
-    val backdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
 
     val settledPage = mainPagerState.pagerState.settledPage
     LaunchedEffect(settledPage) {

@@ -77,8 +77,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import kotlinx.coroutines.Dispatchers
@@ -164,7 +165,7 @@ internal fun ContactDetailMiuix(
                     HyperTopBarIconButton(
                         onClick = onBack,
                         contentDescription = stringResource(R.string.back),
-                        icon = MiuixIcons.Back,
+                        icon = MiuixIcons.Symbol.Back.toImageVector(),
                     )
                 },
                 actions = {
@@ -172,7 +173,7 @@ internal fun ContactDetailMiuix(
                         HyperTopBarIconButton(
                             onClick = { showManageSheet = true },
                             contentDescription = stringResource(R.string.group_manage_member_actions),
-                            icon = MiuixIcons.More,
+                            icon = MiuixIcons.Symbol.More.toImageVector(),
                         )
                     }
                 },

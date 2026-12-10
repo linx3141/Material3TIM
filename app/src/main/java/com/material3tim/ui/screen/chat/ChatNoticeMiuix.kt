@@ -58,8 +58,9 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
 /** 群公告列表页（Miuix）：全部历史公告，点击卡片看详情。 */
@@ -99,7 +100,7 @@ internal fun ChatNoticeMiuix(
                     HyperTopBarIconButton(
                         onClick = onBack,
                         contentDescription = null,
-                        icon = MiuixIcons.Back,
+                        icon = MiuixIcons.Symbol.Back.toImageVector(),
                     )
                 },
                 actions = {
@@ -206,7 +207,7 @@ internal fun ChatNoticeMiuix(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
-                                        imageVector = MiuixIcons.ChevronForward,
+                                        imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                                         contentDescription = null,
                                         tint = colorScheme.onSurfaceVariantSummary,
                                     )

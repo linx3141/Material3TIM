@@ -80,7 +80,8 @@ import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Close1 as MiuixClose
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -450,7 +451,7 @@ internal fun ChatAttachPanelMiuix(
                     modifier = Modifier.size(32.dp),
                 ) {
                     MiuixIcon(
-                        imageVector = MiuixIcons.MiuixClose,
+                        imageVector = MiuixIcons.Symbol.MiuixClose.toImageVector(),
                         contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
                         tint = colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(16.dp),
@@ -666,7 +667,7 @@ internal fun ChatAttachPanelMiuixCardList(
                     modifier = Modifier.size(32.dp),
                 ) {
                     MiuixIcon(
-                        imageVector = MiuixIcons.MiuixClose,
+                        imageVector = MiuixIcons.Symbol.MiuixClose.toImageVector(),
                         contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
                         tint = colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(16.dp),
@@ -767,7 +768,7 @@ internal fun ChatAttachPanelMiuixGrid(
                     modifier = Modifier.size(32.dp),
                 ) {
                     MiuixIcon(
-                        imageVector = MiuixIcons.MiuixClose,
+                        imageVector = MiuixIcons.Symbol.MiuixClose.toImageVector(),
                         contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
                         tint = colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(16.dp),

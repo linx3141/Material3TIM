@@ -55,7 +55,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarGlassButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -182,7 +183,7 @@ fun WalletMiuix(onBack: () -> Unit) {
 private fun HyperBackIcon(onClick: () -> Unit) {
     HyperTopBarGlassButton(onClick = onClick) {
         Icon(
-            imageVector = MiuixIcons.Back,
+            imageVector = MiuixIcons.Symbol.Back.toImageVector(),
             contentDescription = stringResource(R.string.back),
             tint = colorScheme.onSurface,
         )

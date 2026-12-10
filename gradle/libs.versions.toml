@@ -1,16 +1,16 @@
 [versions]
-agp = "9.4.1"
-kotlin = "2.4.21"
-compose-bom = "2026.11.01"
-lifecycle = "2.11.0"
+agp = "9.5.3"
+kotlin = "2.5.0"
+compose-bom = "2026.12.00"
+lifecycle = "2.11.1"
 activity-compose = "1.13.0"
 core-splashscreen = "1.2.0"
 kotlinx-coroutines = "1.11.0"
-kotlinx-serialization = "1.11.0"
-navigationevent = "1.1.2"
-miuix = "0.9.5-beta03"
-materialKolor = "6.0.0"
-materialKolorUtilities = "6.0.0"
+kotlinx-serialization = "1.13.0"
+navigationevent = "1.2.0"
+miuix = "0.9.5-rc06"
+materialKolor = "6.1.0"
+materialKolorUtilities = "6.1.0"
 
 [plugins]
 agp-app = { id = "com.android.application", version.ref = "agp" }
@@ -39,12 +39,11 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
-miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuix" }
 miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav-android", version.ref = "miuix" }
 miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuix" }
 miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass-android", version.ref = "miuix" }
-miuix-glass-icons = { module = "top.yukonga.miuix.kmp:miuix-glass-icons-android", version.ref = "miuix" }
+miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuix" }
 
 material-kolor-utilities = { group = "com.materialkolor", name = "material-color-utilities", version.ref = "materialKolorUtilities" }
 material-kolor-core = { group = "com.materialkolor", name = "material-kolor-core", version.ref = "materialKolor" }

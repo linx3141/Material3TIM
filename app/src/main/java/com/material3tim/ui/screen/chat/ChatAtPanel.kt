@@ -102,7 +102,8 @@ import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
@@ -484,7 +485,7 @@ internal fun ChatAtSheetMiuix(
                 label = stringResource(R.string.chat_at_search_hint),
                 leadingIcon = {
                     MiuixIcon(
-                        imageVector = MiuixIcons.Basic.Search,
+                        imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                         contentDescription = null,
                         modifier = Modifier
                             .size(44.dp)

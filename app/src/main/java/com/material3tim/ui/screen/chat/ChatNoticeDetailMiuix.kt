@@ -46,8 +46,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarGlassButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
 /**
@@ -82,7 +83,7 @@ internal fun ChatNoticeDetailMiuix(
                         // 顶栏按钮跟随顶栏风格：HyperTopBarGlassButton 自动选择玻璃圆钮 / 普通 IconButton。
                         HyperTopBarGlassButton(onClick = onBack) {
                             Icon(
-                                imageVector = MiuixIcons.Back,
+                                imageVector = MiuixIcons.Symbol.Back.toImageVector(),
                                 contentDescription = null,
                                 tint = colorScheme.onSurface,
                             )
@@ -97,7 +98,7 @@ internal fun ChatNoticeDetailMiuix(
                             }
                             HyperTopBarGlassButton(onClick = onCopy) {
                                 Icon(
-                                    imageVector = MiuixIcons.Copy,
+                                    imageVector = MiuixIcons.Symbol.Copy.toImageVector(),
                                     contentDescription = null,
                                     tint = colorScheme.onSurface,
                                 )

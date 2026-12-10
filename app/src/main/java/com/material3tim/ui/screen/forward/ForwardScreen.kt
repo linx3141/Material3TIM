@@ -62,7 +62,8 @@ import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -224,7 +225,7 @@ private fun MiuixForwardPage(
                         modifier = Modifier.padding(start = 12.dp),
                     ) {
                         MiuixIcon(
-                            imageVector = MiuixIcons.Close,
+                            imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
                             contentDescription = "关闭",
                             tint = colorScheme.onSurface,
                             modifier = Modifier
