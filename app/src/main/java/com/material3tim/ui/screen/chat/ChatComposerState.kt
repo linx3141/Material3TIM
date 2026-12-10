@@ -162,6 +162,24 @@ internal class ChatComposerState(
         atTargets = emptyList()
     }
 
+    /**
+     * bot 内联命令填入：群聊自动前置 @bot（at 元素带真实 uid 才能唤醒），私聊纯命令。
+     * 不走 selectAt（面板追加语义），整体设置；atTargets 与文本同步重建。
+     */
+    /** bot 内联命令填入后待唤醒 IME 的标志（输入栏消费：聚焦 + 拉起键盘，然后清零）。 */
+    var pendingImeWake: Boolean by mutableStateOf(false)
+        private set
+
+    fun setInlineCommand(botAt: AtTarget?, command: String) {
+        atTargets = botAt?.let { listOf(it) } ?: emptyList()
+        setText(if (botAt != null) botAt.display + " " + command else command)
+        pendingImeWake = true
+    }
+
+    fun consumePendingImeWake() {
+        pendingImeWake = false
+    }
+
     fun appendEmoji(emoji: String) {
         val current = text
         val cursor = textValue.selection.end.coerceIn(0, current.length)

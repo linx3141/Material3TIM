@@ -76,6 +76,14 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getBoolean("enable_double_tap_plus_one", false)
         set(value) = prefs.edit { putBoolean("enable_double_tap_plus_one", value) }
 
+    override var quickReplyTexts: String
+        get() = prefs.getString("quick_reply_texts", null).orEmpty()
+        set(value) = prefs.edit { putString("quick_reply_texts", value) }
+
+    override var quickReplyFaceIds: String
+        get() = prefs.getString("quick_reply_face_ids", null).orEmpty()
+        set(value) = prefs.edit { putString("quick_reply_face_ids", value) }
+
     override var showChatTopBarAvatar: Boolean
         get() = prefs.getBoolean("show_chat_top_bar_avatar", true)
         set(value) = prefs.edit { putBoolean("show_chat_top_bar_avatar", value) }

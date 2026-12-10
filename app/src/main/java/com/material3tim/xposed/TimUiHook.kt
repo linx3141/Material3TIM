@@ -25,67 +25,31 @@ internal object TimUiHook {
         hookActivityResume(module)
         hookWindowFocus(module)
         hookLifecycle(module, "onPause") { activity -> UiHost.onActivityPause(activity) }
-        hookLifecycle(module, "onStop") { activity -> UiHost.onActivityStop(activity) }
-        hookLifecycle(module, "onDestroy") { activity -> UiHost.onActivityDestroyed(activity) }
+        hookLifecycle(module, "onStop") { activity ->
+            UiHost.onActivityStop(activity)
+            MsfWakeHook.onMainActivityStopped(activity)
+        }
+        hookLifecycle(module, "onDestroy") { activity ->
+            UiHost.onActivityDestroyed(activity)
+            MsfWakeHook.onMainActivityDestroyed(activity)
+        }
+        // TIM 的 AppActivity/SplashActivity 可能重写生命周期但不调用 super，
+        // 单独补 hook 用于划掉任务后的阶梯唤醒触发。
+        hookHostLifecycle(module, classLoader, "mqq.app.AppActivity")
+        hookHostLifecycle(module, classLoader, "com.tencent.mobileqq.activity.SplashActivity")
         hookNewIntent(module)
         hookBackPressed(module, classLoader)
         hookKeyDown(module, classLoader)
         hookActivityResult(module, classLoader)
         hookExternalJump(module, classLoader)
         hookAnnouncementResponse(module, classLoader)
-        hookNativeMessageNotifications(module, classLoader)
+        MiPushHook.install(module, classLoader)
+        StandbyNotifyHook.install(module, classLoader)
+        NativeNotifyHook.install(module, classLoader)
+        PushWarmupHook.install(module, classLoader)
+        MsfWakeHook.install(module, classLoader)
+        ReplyReceiver.install(module, classLoader)
         Log.i(TAG, "TIM lifecycle hooks installed")
-    }
-
-    /**
-     * 屏蔽 TIM 原生的新消息通知：模块已经在 TimBridge 里统一发通知（带免打扰过滤/点击直达会话），
-     * 若 TIM 原生再发一条，用户会收到同一消息的两条通知。
-     * 只 hook 新消息通知入口，保留 TIM 其它类型通知（登录保护、更新提示等）。
-     */
-    private fun hookNativeMessageNotifications(module: MainModule, classLoader: ClassLoader) {
-        val clazz = runCatching {
-            Class.forName("com.tencent.mobileqq.app.QQAppInterface", false, classLoader)
-        }.getOrNull()
-        if (clazz == null) {
-            Log.w(TAG, "native notification: QQAppInterface not found")
-            return
-        }
-        val names = setOf("showMessageNotificationWithPreview", "showMessageNotificationNoPreview")
-        var hooked = 0
-        clazz.declaredMethods.filter { it.name in names }.forEach { method ->
-            runCatching {
-                module.hook(method).intercept { chain ->
-                    Log.i(TAG, "native notification suppressed: ${method.name}")
-                    null
-                }
-                hooked += 1
-            }.onFailure { Log.w(TAG, "hook native notification ${method.name} failed: ${it.message}") }
-        }
-        // TIM NT 的新消息通知实际走 com.tencent.qqnt.notification.NotificationFacade 的
-        // showMessageNotification（release 混淆后方法名为 I）。按参数特征定位，避免依赖混淆名。
-        val facadeClass = runCatching {
-            Class.forName("com.tencent.qqnt.notification.NotificationFacade", false, classLoader)
-        }.getOrNull()
-        if (facadeClass != null) {
-            facadeClass.declaredMethods.filter { method ->
-                method.parameterCount == 4 &&
-                    method.parameterTypes.getOrNull(1)?.name ==
-                    "com.tencent.qqnt.kernel.nativeinterface.RecentContactInfo"
-            }.forEach { method ->
-                runCatching {
-                    module.hook(method).intercept { chain ->
-                        Log.i(TAG, "native NT notification suppressed: ${method.name}")
-                        null
-                    }
-                    hooked += 1
-                }.onFailure {
-                    Log.w(TAG, "hook NotificationFacade.${method.name} failed: ${it.message}")
-                }
-            }
-        } else {
-            Log.w(TAG, "native notification: NotificationFacade not found")
-        }
-        Log.i(TAG, "native notification hooks: $hooked")
     }
 
     /** 拦截 TIM 群公告 SSO 响应（0x8f9_14 与 0x852_48），解析全部公告。 */
@@ -138,6 +102,40 @@ internal object TimUiHook {
         }
     }
 
+    /** hook 宿主类自己声明的生命周期（AppActivity 等可能不调用 Activity.super）。 */
+    private fun hookHostLifecycle(
+        module: MainModule,
+        classLoader: ClassLoader,
+        className: String,
+    ) {
+        val clazz = runCatching { Class.forName(className, false, classLoader) }.getOrNull()
+            ?: return
+        val stop = clazz.declaredMethods.firstOrNull {
+            it.name == "onStop" && it.parameterCount == 0
+        }
+        val destroy = clazz.declaredMethods.firstOrNull {
+            it.name == "onDestroy" && it.parameterCount == 0
+        }
+        if (stop != null) {
+            runCatching {
+                module.hook(stop).intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? Activity)?.let { MsfWakeHook.onMainActivityStopped(it) }
+                    result
+                }
+            }.onFailure { Log.w(TAG, "hook $className.onStop failed: ${it.message}") }
+        }
+        if (destroy != null) {
+            runCatching {
+                module.hook(destroy).intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? Activity)?.let { MsfWakeHook.onMainActivityDestroyed(it) }
+                    result
+                }
+            }.onFailure { Log.w(TAG, "hook $className.onDestroy failed: ${it.message}") }
+        }
+    }
+
     /**
      * 主界面里按返回键时先交给 Compose 的返回处理（NavigationBackHandler），处理不了才走 TIM 原逻辑。
      *
@@ -175,9 +173,7 @@ internal object TimUiHook {
             val activity = chain.thisObject as? Activity
             val intent = chain.args.firstOrNull() as? android.content.Intent
             if (activity?.javaClass?.name == MAIN_ACTIVITY) {
-                runCatching {
-                    com.material3tim.data.source.NavigationRequests.requestFromIntent(intent)
-                }
+                handleNavigationIntent(intent)
             }
             result
         }
@@ -328,10 +324,88 @@ internal object TimUiHook {
     private fun onActivityEvent(module: MainModule, activity: Activity) {
         if (activity.javaClass.name != MAIN_ACTIVITY) return
         if (activity.isFinishing) return
-        // 冷启动：从通知点进来时 launcher intent 带会话 id（热启动走 hookNewIntent）。
-        runCatching {
-            com.material3tim.data.source.NavigationRequests.requestFromIntent(activity.intent)
-        }
+        // 先挂 UI（TimBridge.install 在其中），再处理跳转：MiPush 的 uin→chatId
+        // 解析依赖 TimBridge 已初始化。
         UiHost.ensureHosted(module, activity)
+        // 息屏/后台期间暂缓的会话列表刷新，回前台补一次。
+        runCatching { TimBridge.onAppForeground() }
+        runCatching { TimBridge.repostActiveNotifications() }
+        // 清掉可能晚到的 TIM 原生聊天通知；模块自己的通知会保留。
+        runCatching { TimBridge.cleanupNativeChatNotifications() }
+        // 用户回到 TIM：阶梯唤醒链停止，后续交给正常前后台生命周期。
+        runCatching { MsfWakeHook.onAppForeground(activity) }
+        // 冷启动：从通知点进来时 launcher intent 带会话 id（热启动走 hookNewIntent）。
+        handleNavigationIntent(activity.intent)
     }
+
+    /**
+     * 统一处理外部跳转 intent：
+     * 1) 模块自己发的通知带 `m3tim_chat_id`，直接打开；
+     * 2) MiPush 离线推送只带 `chatType + uin`（见 [MiPushHook]）；
+     * 3) TIM 原生通知/离线推送点击会带 `uin + uintype + open_chatfragment`，也映射到模块聊天页。
+     * 后两种在后台解析 uid→chatId，避免阻塞 Activity 生命周期。
+     */
+    private fun handleNavigationIntent(intent: android.content.Intent?) {
+        intent ?: return
+        if (com.material3tim.data.source.NavigationRequests.requestFromIntent(intent)) return
+        if (intent.getBooleanExtra(EXTRA_NATIVE_CONSUMED, false)) return
+
+        var chatType = intent.getIntExtra(
+            com.material3tim.data.source.NavigationRequests.EXTRA_PUSH_CHAT_TYPE,
+            0,
+        )
+        var peerUin = intent.getLongExtra(
+            com.material3tim.data.source.NavigationRequests.EXTRA_PUSH_UIN,
+            0L,
+        )
+        var source = "mipush"
+        if (chatType <= 0 || peerUin <= 0L) {
+            val native = nativeChatPeer(intent)
+            if (native != null) {
+                chatType = native.first
+                peerUin = native.second
+                source = "tim-notify"
+                intent.putExtra(EXTRA_NATIVE_CONSUMED, true)
+            }
+        }
+        if (chatType <= 0 || peerUin <= 0L) return
+        intent.removeExtra(com.material3tim.data.source.NavigationRequests.EXTRA_PUSH_CHAT_TYPE)
+        intent.removeExtra(com.material3tim.data.source.NavigationRequests.EXTRA_PUSH_UIN)
+        Log.i(TAG, "mipush: resolve $source chat type=$chatType uin=$peerUin")
+        Thread({
+            // 首次允许阻塞加载最近会话；之后只轮询缓存，等首页刷新把会话补进来。
+            val deadline = android.os.SystemClock.uptimeMillis() + 10_000L
+            var chatId = TimBridge.chatIdForPushPeer(chatType, peerUin, allowLoad = true)
+            while (chatId == null && android.os.SystemClock.uptimeMillis() < deadline) {
+                runCatching { Thread.sleep(500L) }
+                chatId = TimBridge.chatIdForPushPeer(chatType, peerUin, allowLoad = false)
+            }
+            if (chatId != null) {
+                Log.i(TAG, "mipush: resolved $source type=$chatType uin=$peerUin -> $chatId")
+                com.material3tim.data.source.NavigationRequests.request(chatId)
+            } else {
+                Log.w(TAG, "mipush: resolve failed $source type=$chatType uin=$peerUin")
+            }
+        }, "m3tim-push-route").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * TIM 原生通知/AIO 跳转用 legacy `uin + uintype`：
+     * 0/1 分别对应单聊/群聊；其它（讨论组、订阅号、设备会话）交回 TIM 原生。
+     */
+    private fun nativeChatPeer(intent: android.content.Intent): Pair<Int, Long>? {
+        val wantsChat = intent.getBooleanExtra("open_chatfragment", false) ||
+            intent.getBooleanExtra("fromThirdPush", false)
+        if (!wantsChat) return null
+        val uin = intent.getStringExtra("uin")?.trim().orEmpty()
+        if (uin.isBlank() || uin.startsWith("u_")) return null
+        val peerUin = uin.toLongOrNull() ?: return null
+        return when (intent.getIntExtra("uintype", -1)) {
+            0 -> 1 to peerUin
+            1 -> 2 to peerUin
+            else -> null
+        }
+    }
+
+    private const val EXTRA_NATIVE_CONSUMED = "m3tim_native_consumed"
 }

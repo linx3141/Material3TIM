@@ -14,6 +14,8 @@ import com.material3tim.xposed.UiHost
  *   多任务里仍显示 TIM，右上角菜单有「在 Chrome 浏览器中打开 / 正在 Chrome 应用内运行」）；
  *   没有任何 Custom Tabs 提供者时退回系统 ACTION_VIEW。
  * - QQ/腾讯自家域名：交给 TIM 自己的 QQBrowserActivity。
+ * - [forceExternal]=true 跳过 QQBrowserActivity（微信互通小程序卡片专用：TIM 精简版
+ *   没有 lua 小程序运行时，中转页在 TIM 容器里只会显示「请到最新版QQ使用」降级页）。
  */
 internal object ExternalLink {
 
@@ -44,10 +46,36 @@ internal object ExternalLink {
         "com.google.android.apps.chrome",
     )
 
-    fun open(context: Context, url: String) {
+    /**
+     * 用完整版 QQ 打开链接（mqqapi forward/url schema，QQ 的 JumpActivity 外跳通道）。
+     *
+     * 微信互通小程序卡片（com.tencent.miniapp.lua）专用：TIM 精简版没有 lua 小程序
+     * 运行时，中转页在 TIM 容器里只会显示「请到最新版QQ使用」；装了完整版 QQ 的设备
+     * 把链接交给 QQ，用它的 runtime 正常拉起（QQ 未登录时会先进登录页，属预期）。
+     * 返回 false 表示 QQ 未安装/无法处理，调用方回退外部浏览器。
+     */
+    fun openInQq(context: Context, url: String): Boolean {
+        val schema = "mqqapi://forward/url?url=${Uri.encode(url)}&src=${context.packageName}"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schema)).apply {
+            setPackage("com.tencent.mobileqq")
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            UiHost.expectExternalLaunch()
+            context.startActivity(intent)
+            Log.i(TAG, "opened in QQ: ${url.take(120)}")
+            true
+        }.getOrElse {
+            Log.w(TAG, "open in QQ failed: ${it.javaClass.simpleName} ${it.message}")
+            false
+        }
+    }
+
+    fun open(context: Context, url: String, forceExternal: Boolean = false) {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
         val host = uri.host?.lowercase().orEmpty()
-        val isQqLink = host.isNotEmpty() && qqDomains.any { domain ->
+        val isQqLink = !forceExternal && host.isNotEmpty() && qqDomains.any { domain ->
             host == domain || host.endsWith(".$domain")
         }
         if (isQqLink) {

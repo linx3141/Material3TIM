@@ -48,6 +48,7 @@ class SettingsViewModel(
                     enableNavigationBadge = repo.enableNavigationBadge,
                     enableDoubleTapPlusOne = repo.enableDoubleTapPlusOne,
                     showChatTopBarAvatar = repo.showChatTopBarAvatar,
+                    quickReplyTexts = repo.quickReplyTexts,
                     showTopAppBar = repo.showTopAppBar,
                     topAppBarStyle = repo.topAppBarStyle,
                     showNavigationBar = repo.showNavigationBar,
@@ -69,6 +70,26 @@ class SettingsViewModel(
     fun setDoubleTapPlusOne(enabled: Boolean) {
         repo.enableDoubleTapPlusOne = enabled
         _uiState.update { it.copy(enableDoubleTapPlusOne = enabled) }
+    }
+
+    /** 合并保存常用语 + 表情 serverId（设置页快捷回复对话框一次提交）。 */
+    fun saveQuickReply(texts: String, faceIds: Map<String, Int>) {
+        val clean = texts.trim()
+        repo.quickReplyTexts = clean
+        _uiState.update { it.copy(quickReplyTexts = clean) }
+        if (faceIds.isNotEmpty()) {
+            // 只合并本次新选中的表情：文本里历史 [表情名] 的 serverId 必须保留，
+            // 否则从通知里选择旧快捷表情会退化成文本发送。
+            val merged = parseQuickReplyFaceIds(repo.quickReplyFaceIds).toMutableMap()
+            faceIds.forEach { (name, id) -> if (id > 0) merged[name] = id }
+            repo.quickReplyFaceIds = serializeQuickReplyFaceIds(merged)
+        }
+        // 保存后立刻重建通知里的快捷回复 choice，不用等新消息。
+        runCatching { com.material3tim.xposed.TimBridge.repostActiveNotifications(force = true) }
+        android.util.Log.i(
+            "Material3Tim",
+            "settings: saveQuickReply texts=${clean.length} faces=${faceIds.size}",
+        )
     }
 
     fun setUiMode(mode: String) {
@@ -232,3 +253,17 @@ class SettingsViewModel(
 /** 供 SettingPager 使用：把下拉索引转换成 UiMode 字符串。 */
 fun uiModeFromIndex(index: Int): String =
     if (index == 0) UiMode.Miuix.value else UiMode.Material.value
+
+/** 解析快捷回复表情映射（`name=serverId` 每行一条，忽略坏行）。 */
+private fun parseQuickReplyFaceIds(raw: String): Map<String, Int> =
+    raw.lineSequence().mapNotNull { line ->
+        val i = line.lastIndexOf('=')
+        if (i <= 0) return@mapNotNull null
+        val name = line.substring(0, i)
+        val id = line.substring(i + 1).toIntOrNull() ?: return@mapNotNull null
+        name to id
+    }.toMap()
+
+/** 序列化快捷回复表情映射；只保留最近 200 条，避免 prefs 无限增长。 */
+private fun serializeQuickReplyFaceIds(map: Map<String, Int>): String =
+    map.entries.toList().takeLast(200).joinToString("\n") { "${it.key}=${it.value}" }

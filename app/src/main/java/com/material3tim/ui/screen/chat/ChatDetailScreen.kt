@@ -1961,9 +1961,26 @@ private fun ChatDetailContent(
                 }
             }
         }
+        // bot 内联命令：群聊自动前置 @bot（at 元素带真实 uid 才能唤醒），私聊纯命令。
+        val onInlineCmd: (String, Boolean, ChatMessage) -> Unit = { command, autoSend, msg ->
+            val botAt = if (chat.isGroup && msg.senderUid.isNotBlank()) {
+                AtTarget(
+                    display = "@" + msg.senderName.ifBlank { msg.senderUin.ifBlank { "机器人" } },
+                    uid = msg.senderUid,
+                )
+            } else {
+                null
+            }
+            composer.setInlineCommand(botAt, command)
+            if (autoSend) {
+                onSend(composer.text)
+                composer.clearText()
+            }
+        }
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
+            com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(

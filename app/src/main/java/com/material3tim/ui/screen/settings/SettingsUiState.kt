@@ -26,6 +26,9 @@ data class SettingsUiState(
     val enableDoubleTapPlusOne: Boolean = false,
     /** 聊天页顶栏名称左侧显示头像。 */
     val showChatTopBarAvatar: Boolean = true,
+
+    /** 通知快捷回复常用语（换行分隔）。 */
+    val quickReplyTexts: String = "",
     /** 是否显示顶栏（Miuix 页面通用）。 */
     val showTopAppBar: Boolean = true,
     /** 顶栏风格：0=Original（普通 TopAppBar），1=Glass（GlassTopAppBar）。 */
@@ -50,4 +53,5 @@ data class SettingsScreenActions(
     val onOpenAbout: () -> Unit,
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,
     val onSetShowChatTopBarAvatar: (Boolean) -> Unit,
+    val onSaveQuickReply: (String, Map<String, Int>) -> Unit,
 )

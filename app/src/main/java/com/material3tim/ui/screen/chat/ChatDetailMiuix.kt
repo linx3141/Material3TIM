@@ -28,6 +28,11 @@ import androidx.compose.foundation.layout.offset
 import java.io.File
 
 import com.material3tim.ui.component.AnimatedOrStaticImage
+import com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd
+import com.material3tim.ui.component.markdown.MarkdownColors
+import com.material3tim.ui.component.markdown.MarkdownText
+import com.material3tim.ui.component.markdown.inlineCmdSender
+import androidx.compose.ui.graphics.asImageBitmap
 import com.material3tim.ui.component.rememberLocalImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image
@@ -1493,15 +1498,81 @@ private fun TextBubbleMiuix(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
         ) {
-            Text(
-                // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
-                text = linkifyContent(
-                    message.content,
-                    if (message.isMe) content else colorScheme.primary,
-                ),
-                fontSize = 15.sp,
-                color = content,
-            )
+            if (message.markdown.isNotBlank()) {
+                // 机器人 Markdown：块级排版（标题/列表/代码块/引用）+ 内联命令按钮。
+                MarkdownText(
+                    markdown = message.markdown,
+                    colors = MarkdownColors(
+                        // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色。
+                        link = if (message.isMe) content else colorScheme.primary,
+                        buttonBackground = colorScheme.primary.copy(alpha = 0.10f),
+                        codeText = content,
+                        codeBackground = colorScheme.surface,
+                        codeString = Color(0xFF4E9A51),
+                        codeNumber = Color(0xFF0B8A8B),
+                        codeComment = colorScheme.onSurfaceVariantSummary,
+                        quoteBar = colorScheme.primary.copy(alpha = 0.45f),
+                        divider = content.copy(alpha = 0.25f),
+                        heading = content,
+                    ),
+                    bodyStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 15.sp,
+                        color = content,
+                    ),
+                    onText = { text, style, modifier ->
+                        Text(text = text, style = style, modifier = modifier)
+                    },
+                    onButton = { label, onInvoke ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(colorScheme.primary.copy(alpha = 0.10f))
+                                .clickable(onClick = onInvoke)
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                color = colorScheme.primary,
+                            )
+                        }
+                    },
+                    onInlineCommand = inlineCmdSender(message),
+                    onImage = { bitmap, widthDp, heightDp, _, _ ->
+                        if (bitmap != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .width(if (widthDp > 0) widthDp.dp else 200.dp)
+                                    .then(
+                                        if (heightDp > 0) Modifier.height(heightDp.dp)
+                                        else Modifier.aspectRatio(bitmap.width.toFloat() / bitmap.height),
+                                    )
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(if (widthDp > 0) widthDp.dp else 200.dp)
+                                    .height(if (heightDp > 0) heightDp.dp else 120.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colorScheme.surface.copy(alpha = 0.6f)),
+                            )
+                        }
+                    },
+                )
+            } else {
+                Text(
+                    // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
+                    text = linkifyContent(
+                        message.content,
+                        if (message.isMe) content else colorScheme.primary,
+                    ),
+                    fontSize = 15.sp,
+                    color = content,
+                )
+            }
         }
     }
 }
@@ -2330,6 +2401,19 @@ private fun ChatInputBarMiuix(
             onSend(text)
             composer.clearText()
             composer.closePanels()
+        }
+    }
+
+    // bot 内联命令填入：聚焦并拉起 IME；已聚焦时 requestFocus 不触发 focus 事件，
+    // 350ms 后键盘仍不在场则显式 requestShow 兜底。
+    androidx.compose.runtime.LaunchedEffect(composer.pendingImeWake) {
+        if (composer.pendingImeWake) {
+            composer.consumePendingImeWake()
+            inputFocusRequester?.let { req -> runCatching { req.requestFocus() } }
+            kotlinx.coroutines.delay(350)
+            if (!imeController.isImeVisibleNow()) {
+                imeController.requestShow("inlineCmd")
+            }
         }
     }
 

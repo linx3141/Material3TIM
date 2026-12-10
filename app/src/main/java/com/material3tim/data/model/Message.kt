@@ -153,6 +153,8 @@ data class ChatMessage(
     val transferStatus: Int = -1,
     /** 多元素混排消息的片段（文本+表情+图片等）；空列表表示按单元素（type/content/imagePath）渲染。 */
     val parts: List<ChatPart> = emptyList(),
+    /** 机器人 Markdown 消息原文（MarkdownElement.content）：非空时气泡按 Markdown 渲染。 */
+    val markdown: String = "",
     /** ARK 卡片：来源应用 id（如 com.tencent.miniapp_01 / com.tencent.structmsg） */
     val arkApp: String = "",
     /** ARK 卡片：显示来源名（如「哔哩哔哩」「QQ小程序」），来自 JSON prompt/desc 推断 */
