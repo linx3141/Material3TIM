@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.lang.reflect.Method
 
 /**
@@ -49,6 +51,13 @@ fun rememberKeyboardHeightDp(): State<Dp> {
     // 导航栏高度取稳定来源（组合期一次）。
     val stableNavPx = WindowInsets.navigationBars.getBottom(density)
     var detectedPx by remember { mutableIntStateOf(0) }
+
+    // 首次弹键盘时 serverImeHeightPx 会在布局阶段做一轮隐藏 API 反射（Class.forName +
+    // getMethod），这一步如果恰好落在键盘弹出动画的第一帧，会丢帧/让输入栏跟随动画卡一下。
+    // 页面刚进入时先在后台把反射链初始化掉，之后动画帧只做 invoke。
+    LaunchedEffect(view) {
+        withContext(Dispatchers.Default) { warmUpImeHeightReflection() }
+    }
 
     DisposableEffect(view) {
         val root = view.rootView
@@ -110,6 +119,11 @@ private val imeReflection: ImeReflection? by lazy {
             imeSourceId = sourceClass.getField("ID_IME").getInt(null),
         )
     }.getOrNull()
+}
+
+/** 预热隐藏 API 反射链（可在后台线程调用），避免首次弹键盘时主线程做类加载/反射。 */
+fun warmUpImeHeightReflection() {
+    imeReflection
 }
 
 /**
