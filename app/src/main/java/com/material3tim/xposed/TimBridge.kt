@@ -10799,6 +10799,7 @@ internal object TimBridge {
                                     elementId =
                                         (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L,
                                     isSystemFace = true,
+                                    faceDescription = faceText.ifBlank { systemFaceDesc(partFaceServerId) },
                                     faceServerId = partFaceServerId,
                                 ),
                             )

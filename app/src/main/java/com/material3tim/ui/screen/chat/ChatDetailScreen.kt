@@ -183,6 +183,56 @@ private fun ChatInfoData.toTemporaryChatItem(chatId: String): ChatItem = ChatIte
  * - 未解析的本地消息：按「自己 + 内容相同 + 时间接近」匹配真实消息，把真实字段合进本地条目
  *   （id 仍保留 local_xxx，LazyColumn key 稳定，不会闪/跳）。
  */
+/** 表情 token/描述归一化：去掉方括号、`超级:` 前缀与前导 `/`。 */
+private fun normalizeFaceDesc(desc: String): String = desc
+    .trim()
+    .removePrefix("[")
+    .removeSuffix("]")
+    .trim()
+    .removePrefix("超级:")
+    .trim()
+    .removePrefix("/")
+    .trim()
+
+/** 本地文字消息里的 `[超级:xxx]` / `[xxx]` 表情序列；没有表情 token 返回 null。 */
+private fun localFaceSequence(message: ChatMessage): List<String>? {
+    if (message.content.indexOf('[') < 0) return null
+    val names = Regex("\\[([^\\[\\]]{1,12})\\]")
+        .findAll(message.content)
+        .map { normalizeFaceDesc(it.groupValues[1]) }
+        .filter { it.isNotBlank() }
+        .toList()
+    return names.ifEmpty { null }
+}
+
+/** 真实消息里的表情序列（parts；单表情消息回退 content）。 */
+private fun realFaceSequence(message: ChatMessage): List<String>? {
+    if (message.parts.isNotEmpty()) {
+        val names = message.parts.mapNotNull { part ->
+            if (part.isSuperEmoji || part.isSystemFace) {
+                normalizeFaceDesc(part.faceDescription).ifBlank { null }
+            } else {
+                null
+            }
+        }
+        return names.ifEmpty { null }
+    }
+    if (message.type == ChatMessageType.SUPER_EMOJI ||
+        message.type == ChatMessageType.SYS_FACE
+    ) {
+        return listOf(normalizeFaceDesc(message.content)).filter { it.isNotBlank() }
+    }
+    return localFaceSequence(message)
+}
+
+/** 文字表情与真实表情消息是否同一条（服务端回显的类型/内容会变，但表情顺序一致）。 */
+private fun isSameFaceMessage(local: ChatMessage, real: ChatMessage): Boolean {
+    if (local.isMe != real.isMe) return false
+    val localFaces = localFaceSequence(local) ?: return false
+    val realFaces = realFaceSequence(real) ?: return false
+    return localFaces == realFaces
+}
+
 private fun reconcileOptimisticMessages(
     real: List<ChatMessage>,
     locals: List<ChatMessage>,
@@ -207,7 +257,8 @@ private fun reconcileOptimisticMessages(
                             }) ||
                             (candidate.type == local.type &&
                                 (local.type == ChatMessageType.SUPER_EMOJI ||
-                                    local.type == ChatMessageType.SYS_FACE))
+                                    local.type == ChatMessageType.SYS_FACE)) ||
+                            isSameFaceMessage(local, candidate)
                         )
             }
             if (index >= 0) {
@@ -2150,11 +2201,12 @@ internal fun mergeHistoryMessages(
     // 真实消息（含引用）已经出现在服务端列表里后，同内容的本地区气泡要去掉，避免双气泡。
     val activeLocal = pendingLocal.filter { local ->
         realMessages.none { real ->
-            real.isMe == local.isMe &&
+            (real.isMe == local.isMe &&
                 real.type == local.type &&
                 real.content == local.content &&
                 (local.timestampMs <= 0L ||
-                    kotlin.math.abs(real.timestampMs - local.timestampMs) < 15_000L)
+                    kotlin.math.abs(real.timestampMs - local.timestampMs) < 15_000L)) ||
+                isSameFaceMessage(local, real)
         }
     }
     val all = latest.filterNot { it.id.startsWith("local_") } + activeLocal
