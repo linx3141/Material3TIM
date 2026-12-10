@@ -2894,11 +2894,11 @@ private fun rememberChatSheetTopCorner(): Shape {
 /** + / × / 纸飞机 的三态形变目标。 */
 private enum class ComposerIconTarget { Add, Close, Send }
 
-/** 形变目标对应的按钮形状：圆 / 四角圆角方形 / 花瓣（Cookie9Sided）。 */
+/** 形变目标对应的按钮形状：圆 / 四角圆角方形 / 胶囊（Pill）。 */
 private fun ComposerIconTarget.polygon(): RoundedPolygon = when (this) {
     ComposerIconTarget.Add -> MaterialShapes.Circle
     ComposerIconTarget.Close -> MaterialShapes.Square
-    ComposerIconTarget.Send -> MaterialShapes.Cookie9Sided
+    ComposerIconTarget.Send -> MaterialShapes.Pill
 }
 
 // + 与 × 的路径节点本就同构（Google 为 AVD 形变设计：1 M + 12 L），
