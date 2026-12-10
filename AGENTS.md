@@ -307,6 +307,23 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.tim/com.tencent.mobileqq.ac
 - 浮动按钮不使用 elevation 阴影（出现/消失动画的 layer 会裁断阴影），边距统一用同一个 20dp；引用条显示时按钮 inset 加上引用条高度。
 - 浮动按钮不加角标时也要保证出现/消失动画期间完整显示，禁止用 `System.currentTimeMillis()` 在组合中判断状态。
 
+## 7.3 通知接管 / 快捷回复 / 离线推送（PR #3 合并，2026-12）
+
+- **原生通知抑制**：不要再在 `TimUiHook` 里直接 hook `QQAppInterface`/`NotificationFacade` 把原生消息通知一律置空；
+  统一走 `NativeNotifyHook`：原生聊天 channel（`CHANNEL_ID_SHOW_BADGE` / `CHANNEL_ID_HIDE_BADGE`）先 hold 4s，
+  模块通知成功/当前会话/免打扰跳过则丢弃原生，模块失败才补发原生兜底；`cancelAll` 保留 `FLAG_BUBBLE` 气泡。
+- **模块通知**：统一 channel `m3tim_messages`，由 `TimBridge.maybePostMessageNotification` 发布；
+  `notifiedMsgIds` 负责同消息去重，不要再用 `setOnlyAlertOnce(true)` 掩盖重复事件（会吞掉后续新消息提醒）。
+- **快捷回复**：`ReplyReceiver` 在宿主 `Application.onCreate` 后动态注册（`RECEIVER_NOT_EXPORTED`），
+  不要改回 manifest 静态 receiver；设置项 `quickReplyTexts` / `quickReplyFaceIds` 存 `settings` prefs，
+  表情 UI 复用 `ChatEmojiPanel` 的 `EmojiGridMaterial/Miuix`，预览图用 `rememberLocalImage(96)`。
+- **MiPush / MSF / 待机**：`MiPushHook`、`StandbyNotifyHook`、`MsfWakeHook`、`PushWarmupHook` 都依赖 TIM/小米推送内部混淆类，
+  所有入口必须 `try/catch` + 失败放行原生逻辑；`MsfWakeHook` 会在划掉任务后 5h 内每 5/10 分钟排 JobScheduler，
+  属于耗电行为，改动前先确认用户预期（后续考虑加开关）。
+- **输入区重构暂缓**：PR #3 的 `ChatComposerPanel` / `ImeInsetDragController` 输入区重构未纳入本次合并；
+  聊天页仍用现有 `ChatDetailMaterial/Miuix` 输入栏（含图文复合消息、光标 @、头像长按菜单）。
+  后续若 rebase 该重构，必须把这些行为逐项回归，不要直接覆盖现有实现。
+
 ## 8. 提交纪律
 
 - 许可证：项目整体 **GPL-3.0**（`LICENSE`）；主题设置页移植自 KernelSU ColorPalette（GPL-3.0），新增代码需与该许可证兼容。
