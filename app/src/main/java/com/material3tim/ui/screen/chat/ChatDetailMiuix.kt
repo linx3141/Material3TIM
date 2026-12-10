@@ -1023,10 +1023,20 @@ internal fun ChatDetailMiuix(
                                         .scrollEndHaptic()
                                 .overScrollVertical(),
                             // 首帧消息不被顶栏遮住；滚动时消息从顶栏下方穿过（玻璃顶栏可采样到内容）。
+                            // 顶栏是覆盖式 HyperTopAppBar，必须用实测高度而不是 Scaffold innerPadding：
+                            // Miuix 的 innerPadding.top 在覆盖式顶栏下不可靠（会偏小，首条消息钻到顶栏下）。
                             contentPadding = PaddingValues(
                                 start = 12.dp,
                                 end = 12.dp,
-                                top = contentTopPadding + 10.dp,
+                                top = (
+                                    if (topBarHeightPx > 0) {
+                                        with(androidx.compose.ui.platform.LocalDensity.current) {
+                                            topBarHeightPx.toDp()
+                                        }
+                                    } else {
+                                        contentTopPadding
+                                    }
+                                    ) + 10.dp,
                                 // 底部留白 = 输入栏 + 导航栏 + 间距（恒定值）：视口底在屏幕底
                                 //（冷态）/占位-导航栏（键盘/面板），三态下最后一条消息
                                 // 与输入栏顶恒距 10dp。
