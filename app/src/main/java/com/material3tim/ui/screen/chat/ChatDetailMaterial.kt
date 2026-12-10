@@ -1030,7 +1030,9 @@ internal fun ChatDetailMaterial(
                     )
                 // 右下角浮动按钮层：底部距离 = 输入栏高度 + 占位（max(ime,面板,nav)）+ margin。
                 ChatFloatingActionsMaterial(
-                    bottomButtonVisible = canScrollForward,
+                    // 不能用 listState.canScrollForward：离开底部一点点就会显示。
+                    // 复用共享状态机：距离底部 ≤ 2 个动态气泡高度时视为在底部，不显示回底按钮。
+                    bottomButtonVisible = autoFollow.bottomButtonVisible,
                     jumpVisible = hasJumpTargets,
                     newMessageCount = autoFollow.newMessagesBelowCount,
                     bottomOffsetPx = composerBarHeightPx,
