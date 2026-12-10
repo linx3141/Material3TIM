@@ -190,7 +190,6 @@ import com.material3tim.data.model.ChatPartKind
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.SuperEmojiAnimation
 import com.material3tim.ui.component.SystemFaceAnimation
-import com.material3tim.ui.component.QqFaceVisualTransformation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
 import com.material3tim.ui.component.ime.rememberKeyboardHeightDp
@@ -2781,8 +2780,6 @@ private fun ChatInputBarMiuix(
                     },
                 // 显式 lineHeight：保证空态占位符与有文本时的输入框高度一致。
                 textStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = colorScheme.onSurface),
-                // 输入框显示 Unicode 表情而不是 [超级:xxx]/[xxx] token；发送仍用 raw token 解析。
-                visualTransformation = QqFaceVisualTransformation,
                 onTextLayout = { lineCount = it.lineCount },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { submit() }),
