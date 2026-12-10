@@ -320,9 +320,13 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.tim/com.tencent.mobileqq.ac
 - **MiPush / MSF / 待机**：`MiPushHook`、`StandbyNotifyHook`、`MsfWakeHook`、`PushWarmupHook` 都依赖 TIM/小米推送内部混淆类，
   所有入口必须 `try/catch` + 失败放行原生逻辑；`MsfWakeHook` 会在划掉任务后 5h 内每 5/10 分钟排 JobScheduler，
   属于耗电行为，改动前先确认用户预期（后续考虑加开关）。
-- **输入区重构暂缓**：PR #3 的 `ChatComposerPanel` / `ImeInsetDragController` 输入区重构未纳入本次合并；
-  聊天页仍用现有 `ChatDetailMaterial/Miuix` 输入栏（含图文复合消息、光标 @、头像长按菜单）。
-  后续若 rebase 该重构，必须把这些行为逐项回归，不要直接覆盖现有实现。
+- **输入区（已合并）**：PR #3 的 `ChatComposerPanel` / `ImeInsetDragController` 已接入聊天页。
+  键盘位统一由 `ChatComposerPanel` 计算：底部占位 = max(ime, 面板实测高, 安全区)，输入栏/回复条/面板都在
+  同一个叠层里；不要再恢复旧的 `Column.offset(panelHeight)` + 两个 `AnimatedVisibility` 结构。
+  - 面板的预见性返回走 `panelBackProgress` 驱动槽高收缩；输入栏上拉/列表到底下拉拖动 IME 走 `ImeInsetDragController`。
+  - 输入框仍使用 `ChatComposerState.textValue`（TextFieldValue）维护光标，@ 插入按光标位置；
+    新增输入栏行为不要直接写 `composer.text = ...`。
+  - 待发送图片预览条 `ChatPendingImageStrip` 在 `ChatComposerPanel.inputBar` 内；发送按钮在有文字**或**有待发送图片时显示。
 
 ## 8. 提交纪律
 
