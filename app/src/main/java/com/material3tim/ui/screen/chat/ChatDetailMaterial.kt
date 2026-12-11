@@ -994,9 +994,12 @@ internal fun ChatDetailMaterial(
                                 // 发送时由 bridge 解析成 FaceElement（不直接发出）。
                                 onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
                                 onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                                // 面板高度 = 打开瞬间的快照（= 输入框所在键盘顶，面板顶与输入框严丝合缝）；
-                        // 快照 0（冷开）回退 280dp 下限。
-                        imeHeight = with(composerDensity) { panelImeSnapshotPx.toDp() },
+                                // 面板高度 = max(打开瞬间键盘快照, 320dp)。
+                                // PR 合并时下限一度改成 280dp，比改动前 320dp 矮，M3E 表情网格/附件行被裁掉一截；恢复 320dp。
+                        imeHeight = maxOf(
+                                    with(composerDensity) { panelImeSnapshotPx.toDp() },
+                                    320.dp,
+                                ),
                             )
                         }
                         // 附件面板：输入栏下方的就地展开面板。开合同表情面板。
@@ -1022,8 +1025,11 @@ internal fun ChatDetailMaterial(
                                     composer.closePanels()
                                     onCameraAction(isVideo)
                                 },
-                                // 与表情面板同一快照：面板高度 = 打开瞬间键盘位（冷开回退 280dp 下限）。
-                                imeHeight = with(composerDensity) { panelImeSnapshotPx.toDp() },
+                                // 与表情面板同一规则：max(键盘快照, 320dp)，恢复改动前高度。
+                                imeHeight = maxOf(
+                                    with(composerDensity) { panelImeSnapshotPx.toDp() },
+                                    320.dp,
+                                ),
                             )
                         }
                                 }
