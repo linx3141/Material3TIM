@@ -74,6 +74,14 @@ fun ChatAvatar(
     val initialFontSize = with(density) { (size * 0.4f).toSp() }
     val markerSize = (size * 0.25f).coerceAtLeast(9.dp)
     val markerBorderWidth = (size * 0.035f).coerceAtLeast(1.dp)
+    // Launcher3 新消息点：AOSP values/colors 的 notification_dot_color（亮 #6DD58C / 暗 #C4EED0），
+    // 外加白色描边（DotRenderer：描边宽 = 半径的 15%）。只改配色/描边，位置仍在头像右下角。
+    val onlineDotColor = if (surfaceColor.luminance() < 0.5f) {
+        Color(0xFFC4EED0)
+    } else {
+        Color(0xFF6DD58C)
+    }
+    val onlineDotBorderWidth = (markerSize * 0.075f).coerceAtLeast(1.dp)
 
     Box(modifier = modifier.size(size)) {
         if (realAvatar != null) {
@@ -126,14 +134,12 @@ fun ChatAvatar(
                     .align(Alignment.BottomEnd)
                     .size(markerSize)
                     .clip(CircleShape)
-                    .background(OnlineGreen)
-                    .border(markerBorderWidth, surfaceColor, CircleShape),
+                    .background(onlineDotColor)
+                    .border(onlineDotBorderWidth, Color.White, CircleShape),
             )
         }
     }
 }
-
-private val OnlineGreen = Color(0xFF4CAF50)
 
 private data class AvatarGradient(
     val start: Color,
