@@ -29,7 +29,6 @@ internal enum class ChatPanel {
 internal class ChatComposerState(
     text: String = "",
     panel: ChatPanel = ChatPanel.None,
-    attachHintVisible: Boolean = true,
     pendingImages: List<PendingImage> = emptyList(),
 ) {
     /** 输入框值（含光标/选区）：@ 插入按当前光标位置进行。 */
@@ -44,9 +43,6 @@ internal class ChatComposerState(
     }
 
     var panel: ChatPanel by mutableStateOf(panel)
-        private set
-
-    var attachHintVisible: Boolean by mutableStateOf(attachHintVisible)
         private set
 
     /** 输入框下方待发送的图片（选中相册图片后先预览，不立即发送）。 */
@@ -206,10 +202,6 @@ internal class ChatComposerState(
     fun closePanels() {
         panel = ChatPanel.None
     }
-
-    fun dismissAttachHint() {
-        attachHintVisible = false
-    }
 }
 
 @Composable
@@ -222,12 +214,12 @@ private val ChatComposerStateSaver = listSaver<ChatComposerState, String>(
         listOf(
             state.text,
             state.panel.name,
-            state.attachHintVisible.toString(),
             state.pendingImages.joinToString("\u0001") { "${it.path}\u0002${it.width}\u0002${it.height}" },
         )
     },
     restore = { values ->
-        val pending = values.getOrElse(3) { "" }
+        // 兼容旧保存格式（index 2 曾是 attachHintVisible）。
+        val pending = values.getOrElse(if (values.size >= 4) 3 else 2) { "" }
             .split("\u0001")
             .mapNotNull { entry ->
                 if (entry.isBlank()) return@mapNotNull null
@@ -243,7 +235,6 @@ private val ChatComposerStateSaver = listSaver<ChatComposerState, String>(
             text = values.getOrElse(0) { "" },
             panel = runCatching { ChatPanel.valueOf(values.getOrElse(1) { ChatPanel.None.name }) }
                 .getOrDefault(ChatPanel.None),
-            attachHintVisible = values.getOrElse(2) { "true" }.toBoolean(),
             pendingImages = pending,
         )
     },

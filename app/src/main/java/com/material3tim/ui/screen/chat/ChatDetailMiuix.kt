@@ -1167,8 +1167,6 @@ internal fun ChatDetailMiuix(
                                     ) + fadeOut(animationSpec = tween(200)),
                                 ) {
                                     ChatAttachPanelMiuix(
-                                        hintVisible = composer.attachHintVisible,
-                                        onDismissHint = composer::dismissAttachHint,
                                         onAction = { action ->
                                             composer.closePanels()
                                             onAttachAction(action)

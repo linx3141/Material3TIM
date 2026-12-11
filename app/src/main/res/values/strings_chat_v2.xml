@@ -10,5 +10,4 @@
     <!-- 表情面板：清空搜索 -->
     <string name="chat_v2_clear_search">清空搜索</string>
     <!-- 附件面板：关闭底部提示（仅隐藏提示，不收起面板） -->
-    <string name="chat_v2_hint_dismiss">关闭提示</string>
 </resources>

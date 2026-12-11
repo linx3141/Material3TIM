@@ -379,7 +379,6 @@
     <string name="attach_panel_title">更多功能</string>
     <string name="attach_page_basic">常用</string>
     <string name="attach_page_more">更多</string>
-    <string name="attach_panel_hint">长按快捷方式可拖动排序</string>
     <string name="chat_input_close">收起面板</string>
 
     <!-- ========== 转发页 ========== -->

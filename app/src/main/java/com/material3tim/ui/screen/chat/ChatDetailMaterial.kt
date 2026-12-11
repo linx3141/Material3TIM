@@ -1015,8 +1015,6 @@ internal fun ChatDetailMaterial(
                             ) + fadeOut(animationSpec = tween(200)),
                         ) {
                             ChatAttachPanelMaterial(
-                                hintVisible = composer.attachHintVisible,
-                                onDismissHint = composer::dismissAttachHint,
                                 onAction = { action ->
                                     composer.closePanels()
                                     onAttachAction(action)
