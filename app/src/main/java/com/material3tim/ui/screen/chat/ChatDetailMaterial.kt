@@ -1025,11 +1025,6 @@ internal fun ChatDetailMaterial(
                                     composer.closePanels()
                                     onCameraAction(isVideo)
                                 },
-                                // 与表情面板同一规则：max(键盘快照, 320dp)，恢复改动前高度。
-                                imeHeight = maxOf(
-                                    with(composerDensity) { panelImeSnapshotPx.toDp() },
-                                    320.dp,
-                                ),
                             )
                         }
                                 }

@@ -170,36 +170,30 @@ internal fun ChatAttachPanelMaterial(
     onDismissHint: () -> Unit,
     onAction: (ChatAttachAction) -> Unit,
     onCameraAction: (Boolean) -> Unit = {},
-    // 最近一次 IME 的高度（0 = 未知，回退固定下限）：与表情面板/键盘同高，
-    // 面板↔键盘互换「键盘位」时输入栏位置全程不变（与 ChatEmojiPanel 同一机制）。
-    imeHeight: Dp = 0.dp,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
     var cameraMenuVisible by remember { mutableStateOf(false) }
     var cameraMenuOffset by remember { mutableStateOf(IntOffset.Zero) }
     Surface(
+        // 保持改动前的「内容自撑高度」：三行四列完整展开，不需要滚动。
+        // 新 ChatComposerPanel 会按该自然高度测量面板槽位/输入栏键盘位。
         modifier = Modifier
             .fillMaxWidth()
-            // 高度 = max(IME 高度, 下限)：与表情面板/键盘位同高互换（顶部不 padding，
-            // 面板直接贴住输入栏）。高度恒定后键盘位占位不再随内容变化。
-            .height(maxOf(imeHeight, ChatEmojiPanelHeight)),
+            .padding(top = 8.dp),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                // 提示条显示时内容可能超过面板高度（280dp 下限 < 内容 + hint），
-                // 面板高度恒定所以内容改为可滚动（与表情面板网格同构）。
-                .verticalScroll(rememberScrollState())
+                .fillMaxWidth()
                 .padding(
                     start = 20.dp,
                     end = 20.dp,
                     top = 24.dp,
-                    // 底部 space = 导航栏高度（与表情面板网格 contentPadding 同款）：
-                    // 内容不沉入手势条区域。
-                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    // 导航栏安全区：新架构面板槽贴屏幕底，内容要避开手势条。
+                    bottom = 22.dp +
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                 ),
         ) {
             ChatAttachRows.forEachIndexed { index, rowActions ->
