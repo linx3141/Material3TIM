@@ -585,13 +585,15 @@ internal fun ChatListRowMaterial(
                         if (chat.unreadCount > 0) {
                             val mutedUnread = chat.isMuted
                             Badge(
+                                // 免打扰未读：用配色方案里的 secondaryContainer 而不是低对比的
+                                // surfaceVariant；在会话卡片底色上更亮、仍与正常未读（primary）区分。
                                 containerColor = if (mutedUnread) {
-                                    colorScheme.surfaceVariant
+                                    colorScheme.secondaryContainer
                                 } else {
                                     colorScheme.primary
                                 },
                                 contentColor = if (mutedUnread) {
-                                    colorScheme.onSurfaceVariant
+                                    colorScheme.onSecondaryContainer
                                 } else {
                                     colorScheme.onPrimary
                                 },

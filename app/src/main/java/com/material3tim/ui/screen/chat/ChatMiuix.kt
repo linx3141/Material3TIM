@@ -713,17 +713,17 @@ private fun ChatRowContentMiuix(
                         )
                     }
                     if (chat.unreadCount > 0) {
-                        // 免打扰会话的未读徽标用更淡的 surfaceVariant 角色（Miuix 等价配色），
-                        // 文字用其 surface 上的次级文字色 onSurfaceVariantSummary，与正常未读（primary）区分。
+                        // 免打扰未读：用 Miuix 配色方案里的 secondaryContainer 角色，避免
+                        // surfaceVariant 在会话卡片底色上对比度过低；仍与正常未读（primary）区分。
                         val mutedUnread = chat.isMuted
                         Badge(
                             containerColor = if (mutedUnread) {
-                                colorScheme.surfaceVariant
+                                colorScheme.secondaryContainer
                             } else {
                                 colorScheme.primary
                             },
                             contentColor = if (mutedUnread) {
-                                colorScheme.onSurfaceVariantSummary
+                                colorScheme.onSecondaryContainer
                             } else {
                                 colorScheme.onPrimary
                             },
