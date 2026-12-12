@@ -233,6 +233,66 @@ private fun isSameFaceMessage(local: ChatMessage, real: ChatMessage): Boolean {
     return localFaces == realFaces
 }
 
+/**
+ * 服务端回显的媒体消息可能暂时还没有 imagePath / videoThumbPath / videoPath（bridge 异步下载），
+ * 这时不能直接用真实消息覆盖乐观消息，否则本地预览/缩略图会瞬间丢失，气泡变成灰底播放占位。
+ * 用真实消息的 msgId/seq/sendState 等，但媒体字段优先真实值、缺失时回退本地值。
+ */
+private fun String?.existingFileOr(fallback: String?): String? =
+    this?.takeIf { it.isNotBlank() && java.io.File(it).isFile } ?: fallback
+
+private fun ChatMessage.withLocalMediaFallback(local: ChatMessage): ChatMessage {
+    if (this === local) return this
+    val mergedParts = when {
+        parts.isEmpty() -> local.parts
+        local.parts.isEmpty() -> parts
+        else -> parts.mapIndexed { index, part ->
+            val localPart = local.parts.getOrNull(index)
+            if (part.kind == com.material3tim.data.model.ChatPartKind.IMAGE &&
+                localPart?.kind == com.material3tim.data.model.ChatPartKind.IMAGE &&
+                part.imagePath.isNullOrBlank() &&
+                !localPart.imagePath.isNullOrBlank()
+            ) {
+                part.copy(imagePath = localPart.imagePath)
+            } else if (
+                part.kind == com.material3tim.data.model.ChatPartKind.IMAGE &&
+                localPart?.kind == com.material3tim.data.model.ChatPartKind.IMAGE &&
+                !part.imagePath.existingFileOr(null).let { it != null }
+            ) {
+                part.copy(imagePath = localPart.imagePath)
+            } else {
+                part
+            }
+        }
+    }
+    return copy(
+        imagePath = imagePath.existingFileOr(local.imagePath),
+        mediaPath = mediaPath.existingFileOr(local.mediaPath),
+        videoPath = videoPath.existingFileOr(local.videoPath),
+        videoThumbPath = videoThumbPath.existingFileOr(local.videoThumbPath),
+        imageWidth = imageWidth.takeIf { it > 0 } ?: local.imageWidth,
+        imageHeight = imageHeight.takeIf { it > 0 } ?: local.imageHeight,
+        videoSeconds = videoSeconds.takeIf { it > 0 } ?: local.videoSeconds,
+        fileSize = fileSize.ifBlank { local.fileSize },
+        isEmojiImage = isEmojiImage || local.isEmojiImage,
+        parts = mergedParts,
+    )
+}
+
+/** 乐观消息与真实消息是否同一条（媒体消息允许 content 被服务端改写，按 type+时间兜底）。 */
+private fun isOptimisticEcho(local: ChatMessage, real: ChatMessage, windowMs: Long): Boolean {
+    if (local.isMe != real.isMe) return false
+    if (local.timestampMs > 0L && real.timestampMs > 0L &&
+        kotlin.math.abs(real.timestampMs - local.timestampMs) > windowMs
+    ) {
+        return false
+    }
+    if (real.type == local.type && real.content == local.content) return true
+    if (isSameFaceMessage(local, real)) return true
+    return real.type == local.type &&
+        (local.type == ChatMessageType.IMAGE || local.type == ChatMessageType.VIDEO)
+}
+
 private fun reconcileOptimisticMessages(
     real: List<ChatMessage>,
     locals: List<ChatMessage>,
@@ -241,8 +301,14 @@ private fun reconcileOptimisticMessages(
     val remaining = real.toMutableList()
     val updated = locals.map { local ->
         if (local.chatRecordMsgId != 0L) {
+            val matched = remaining.firstOrNull { it.chatRecordMsgId == local.chatRecordMsgId }
             remaining.removeAll { it.chatRecordMsgId == local.chatRecordMsgId }
-            local
+            if (matched != null) {
+                // 后续刷新可能已经补到真实缩略图/图片路径：更新真实字段，同时保留本地媒体兜底。
+                matched.withLocalMediaFallback(local).copy(id = local.id)
+            } else {
+                local
+            }
         } else {
             val localHasImagePart = local.parts.any {
                 it.kind == com.material3tim.data.model.ChatPartKind.IMAGE
@@ -257,13 +323,15 @@ private fun reconcileOptimisticMessages(
                             }) ||
                             (candidate.type == local.type &&
                                 (local.type == ChatMessageType.SUPER_EMOJI ||
-                                    local.type == ChatMessageType.SYS_FACE)) ||
+                                    local.type == ChatMessageType.SYS_FACE ||
+                                    local.type == ChatMessageType.IMAGE ||
+                                    local.type == ChatMessageType.VIDEO)) ||
                             isSameFaceMessage(local, candidate)
                         )
             }
             if (index >= 0) {
                 val matched = remaining.removeAt(index)
-                matched.copy(id = local.id)
+                matched.withLocalMediaFallback(local).copy(id = local.id)
             } else {
                 local
             }
@@ -2199,17 +2267,22 @@ internal fun mergeHistoryMessages(
     val realMessages = latest.filterNot { it.id.startsWith("local_") }
     val pendingLocal = latest.filter { it.id.startsWith("local_") }
     // 真实消息（含引用）已经出现在服务端列表里后，同内容的本地区气泡要去掉，避免双气泡。
+    // 但真实媒体消息可能暂时缺路径：先把本地预览合并进真实消息，再隐藏本地气泡，避免图片/视频闪没。
+    val adoptedReal = HashMap<String, ChatMessage>()
     val activeLocal = pendingLocal.filter { local ->
-        realMessages.none { real ->
-            (real.isMe == local.isMe &&
-                real.type == local.type &&
-                real.content == local.content &&
-                (local.timestampMs <= 0L ||
-                    kotlin.math.abs(real.timestampMs - local.timestampMs) < 15_000L)) ||
-                isSameFaceMessage(local, real)
+        val matched = realMessages
+            .filter { isOptimisticEcho(local, it, windowMs = 15_000L) }
+            .minByOrNull { kotlin.math.abs(it.timestampMs - local.timestampMs) }
+        if (matched != null) {
+            adoptedReal[matched.id] = matched.withLocalMediaFallback(local)
+            false
+        } else {
+            true
         }
     }
-    val all = latest.filterNot { it.id.startsWith("local_") } + activeLocal
+    val all = latest
+        .filterNot { it.id.startsWith("local_") }
+        .map { adoptedReal[it.id] ?: it } + activeLocal
     val seen = HashSet<String>(older.size + all.size)
     val merged = ArrayList<ChatMessage>(older.size + all.size)
     older.forEach { if (seen.add(it.id)) merged.add(it) }
