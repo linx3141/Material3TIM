@@ -106,7 +106,6 @@ import com.material3tim.ui.component.material.SegmentedItem
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
 import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.material.SegmentedListItem
-import com.material3tim.ui.component.statustag.StatusTag
 
 /**
  * 消息页 Material 3 Expressive 实现：布局对齐 KernelSU 超级用户列表
@@ -567,13 +566,6 @@ internal fun ChatListRowMaterial(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (chat.isPinned) {
-                            StatusTag(
-                                label = stringResource(R.string.chat_pinned),
-                                backgroundColor = colorScheme.secondaryContainer,
-                                contentColor = colorScheme.onSecondaryContainer,
-                            )
-                        }
                         if (chat.isMuted) {
                             Icon(
                                 imageVector = Icons.Filled.NotificationsOff,

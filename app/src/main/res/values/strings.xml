@@ -41,7 +41,6 @@
     <string name="group_assistant_empty">暂无群助手消息</string>
     <string name="chat_search_hint">搜索聊天</string>
     <string name="chat_empty">暂无聊天</string>
-    <string name="chat_pinned">置顶</string>
     <string name="chat_group">群聊</string>
     <string name="chat_draft_prefix">[草稿]</string>
     <string name="chat_muted">消息免打扰</string>

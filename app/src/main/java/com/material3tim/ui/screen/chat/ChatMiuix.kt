@@ -92,7 +92,6 @@ import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.component.miuix.SearchBox
 import com.material3tim.ui.component.miuix.SearchPager
-import com.material3tim.ui.component.statustag.StatusTag
 import com.material3tim.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Card
@@ -697,13 +696,6 @@ private fun ChatRowContentMiuix(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (chat.isPinned) {
-                        StatusTag(
-                            label = stringResource(R.string.chat_pinned),
-                            backgroundColor = colorScheme.primaryContainer,
-                            contentColor = colorScheme.onPrimaryContainer,
-                        )
-                    }
                     if (chat.isMuted) {
                         Icon(
                             imageVector = MiuixIcons.Symbol.VolumeOff.toImageVector(),
