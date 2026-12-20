@@ -52,6 +52,7 @@ import com.material3tim.ui.component.miuix.hyper.CardItem
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
 import com.material3tim.ui.component.miuix.hyper.groupedCardItems
 import com.material3tim.ui.navigation3.Navigator
+import com.material3tim.ui.screen.chat.openPanePage
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Card
@@ -121,7 +122,7 @@ fun ProfileMiuix(
                 item(key = "header") {
                     ProfileHeaderMiuix(
                         profile = profile,
-                        onEditClick = { navigator.push(Route.EditProfile) },
+                        onEditClick = { openPanePage(navigator, Route.EditProfile) },
                         modifier = Modifier
                             .padding(horizontal = 12.dp)
                             .padding(top = 12.dp),
@@ -137,28 +138,28 @@ fun ProfileMiuix(
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.Star,
                                 title = stringResource(R.string.profile_favorites),
-                                onClick = { navigator.push(Route.Favorites) },
+                                onClick = { openPanePage(navigator, Route.Favorites) },
                             )
                         },
                         CardItem("files") {
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.Folder,
                                 title = stringResource(R.string.profile_files),
-                                onClick = { navigator.push(Route.Files) },
+                                onClick = { openPanePage(navigator, Route.Files) },
                             )
                         },
                         CardItem("wallet") {
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.AccountBalanceWallet,
                                 title = stringResource(R.string.profile_wallet),
-                                onClick = { navigator.push(Route.Wallet) },
+                                onClick = { openPanePage(navigator, Route.Wallet) },
                             )
                         },
                         CardItem("services") {
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.Apps,
                                 title = stringResource(R.string.profile_services),
-                                onClick = { navigator.push(Route.Services) },
+                                onClick = { openPanePage(navigator, Route.Services) },
                             )
                         },
                     ),

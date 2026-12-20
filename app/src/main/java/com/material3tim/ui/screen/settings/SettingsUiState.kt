@@ -17,10 +17,9 @@ data class SettingsUiState(
     val enableSwipeDismiss: Boolean = true,
     val pagerInterceptionMode: Int = 1,
     val enableBlur: Boolean = true,
-    val enableFloatingBottomBar: Boolean = false,
+    /** 底栏风格：0=底栏Miuix，1=底栏MD，2=悬浮Miuix，3=悬浮MD，4=悬浮iOS-like。 */
+    val bottomBarStyle: Int = 0,
     val enableFloatingBottomBarBlur: Boolean = false,
-    /** Launcher3 微件页同款悬浮底栏。 */
-    val enableLauncherFloatingToolbar: Boolean = false,
     val enableNavigationBadge: Boolean = true,
     /** 双击加一：气泡右侧 +1 / 双击复读。 */
     val enableDoubleTapPlusOne: Boolean = false,
@@ -39,12 +38,8 @@ data class SettingsUiState(
     val topAppBarStyle: Int = 1,
     /** 是否显示底栏/侧栏（Miuix 主导航）。 */
     val showNavigationBar: Boolean = true,
-    /** 底部导航栏显示模式：0=图标+文本，1=仅图标，2=选中项显示文本。 */
+    /** 底部导航栏显示模式（底栏 Miuix 风格）：0=图标+文本，1=仅图标，2=选中项显示文本。 */
     val navigationBarMode: Int = 0,
-    /** 悬浮底栏风格：0=Original，1=Glass，2=iOS-like。 */
-    val floatingNavigationBarStyle: Int = 1,
-    /** 悬浮底栏位置（仅 Original 风格）：0=居中，1=靠左，2=靠右。 */
-    val floatingNavigationBarPosition: Int = 0,
     val pageScale: Float = 1.0f,
     /** 导航转场风格：0=Miuix 默认，1=AOSP 跨应用/预测性返回风格。 */
     val navTransitionStyle: Int = 0,

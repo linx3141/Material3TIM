@@ -144,9 +144,9 @@ fun ChatNoticeScreen(chatId: String) {
         }
     }
 
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     val onOpenNotice: (GroupNotice) -> Unit = { notice ->
-        navigator.push(Route.ChatNoticeDetail(chatId, notice.id))
+        openPanePage(navigator, Route.ChatNoticeDetail(chatId, notice.id))
     }
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatNoticeMiuix(

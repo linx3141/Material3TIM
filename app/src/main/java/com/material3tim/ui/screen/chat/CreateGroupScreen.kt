@@ -94,8 +94,9 @@ fun CreateGroupScreen() {
                         }
                         Toast.makeText(context, successToast, Toast.LENGTH_SHORT).show()
                         if (chat != null) {
-                            // 用 replace 把「创建群聊」页替换成新群聊天页：返回时直接回会话列表。
-                            navigator.replace(Route.ChatDetail(chatId))
+                            // 用 replace 把「创建群聊」页替换成新群聊天页：返回时直接回会话列表；
+                            // 宽屏双栏：回到消息页，新群直接开在右侧栏。
+                            openChatDetail(navigator, chatId, replace = true)
                         } else {
                             navigator.pop()
                         }

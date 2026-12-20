@@ -324,7 +324,7 @@ internal fun ChatInfoMaterial(
                     SegmentedColumn {
                         item {
                             SegmentedListItem(
-                                onClick = { navigator.push(Route.ChatFiles(chat.id)) },
+                                onClick = { openPanePage(navigator, Route.ChatFiles(chat.id)) },
                                 leadingContent = {
                                     Icon(Icons.Filled.Folder, contentDescription = null)
                                 },

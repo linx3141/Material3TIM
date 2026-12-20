@@ -36,6 +36,8 @@ import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.chat.LocalDetailPaneOnBack
+import com.material3tim.ui.screen.chat.openChatDetail
 import com.material3tim.ui.screen.chat.GroupMemberRole
 import com.material3tim.ui.screen.chat.canOperateMember
 import kotlinx.coroutines.Dispatchers
@@ -246,7 +248,7 @@ fun ContactDetailScreen(
         pageDetail.chatId.ifBlank { chatId }.ifBlank { pageDetail.contact.id }
     }
     val onSendMessage: () -> Unit = {
-        if (targetChatId.isNotBlank()) navigator.push(Route.ChatDetail(targetChatId))
+        if (targetChatId.isNotBlank()) openChatDetail(navigator, targetChatId)
     }
     val onAddFriend: () -> Unit = {
         navigator.push(
@@ -258,6 +260,9 @@ fun ContactDetailScreen(
         )
     }
     val onProfileRefresh: () -> Unit = { refreshTick += 1 }
+    // 双栏 pane 内渲染时返回 = 弹出 pane 栈；整页模式保持 pop。
+    val paneOnBack = LocalDetailPaneOnBack.current
+    val onBack: () -> Unit = { if (paneOnBack != null) paneOnBack() else navigator.pop() }
     // 仅「聊天头像入口且资料还没拿到」时显示局部 loading/失败态；拿到后（甚至刷新中）继续显示旧数据。
     val showProfilePlaceholders = isChatProfile && profile == null
     val profileLoading = showProfilePlaceholders && loading
@@ -267,7 +272,7 @@ fun ContactDetailScreen(
         UiMode.Material -> ContactDetailMaterial(
             detail = pageDetail,
             dataLineKind = dataLineKind,
-            onBack = { navigator.pop() },
+            onBack = onBack,
             onSendMessage = onSendMessage,
             isFriend = isFriend,
             isSelfProfile = isSelf,
@@ -290,7 +295,7 @@ fun ContactDetailScreen(
         UiMode.Miuix -> ContactDetailMiuix(
             detail = pageDetail,
             dataLineKind = dataLineKind,
-            onBack = { navigator.pop() },
+            onBack = onBack,
             onSendMessage = onSendMessage,
             isFriend = isFriend,
             isSelfProfile = isSelf,

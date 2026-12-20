@@ -3018,7 +3018,7 @@ private fun ChatRecordBubbleMiuix(
 ) {
     val navigator = LocalNavigator.current
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
-    val onRecordClick = onChatRecordBubbleClick(message) { route -> navigator.push(route) }
+    val onRecordClick = onChatRecordBubbleClick(message) { route -> openPanePage(navigator, route) }
     val count = message.chatRecordCount.coerceAtLeast(message.chatRecordSummary.size)
     Column(
         modifier = Modifier
@@ -3213,7 +3213,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
             context = context,
             message = message,
             thumbnailPath = thumbPath.orEmpty(),
-        ) { route -> navigator.push(route) }
+        ) { route -> openPanePage(navigator, route) }
     }
     Box(
         modifier = Modifier

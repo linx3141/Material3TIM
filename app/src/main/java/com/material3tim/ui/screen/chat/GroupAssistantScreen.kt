@@ -64,7 +64,7 @@ fun GroupAssistantScreen(
     }
 
     val groups = data?.groups.orEmpty()
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     val onOpenGroup: (ChatItem) -> Unit = if (forwardMode) {
         { group ->
             if (!sending) {
@@ -98,15 +98,15 @@ fun GroupAssistantScreen(
                         ).show()
                         sending = false
                         if (ok) {
-                            // 关掉转发页/群助手选择页，回到来源聊天页。
-                            navigator.popUntil { it is Route.ChatDetail }
+                            // 关掉转发页/群助手选择页，回到来源聊天页（双栏弹 pane 栈）。
+                            popBackToSourceChat(navigator)
                         }
                     }
                 }
             }
         }
     } else {
-        { group -> navigator.push(Route.ChatDetail(group.id)) }
+        { group -> openChatDetail(navigator, group.id) }
     }
     val onRetry: () -> Unit = { refreshTick += 1 }
 

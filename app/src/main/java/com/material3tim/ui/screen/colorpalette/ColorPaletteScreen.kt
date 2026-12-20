@@ -54,17 +54,14 @@ fun ColorPaletteScreen() {
         onSetColorStyle = viewModel::setColorStyle,
         onSetColorSpec = viewModel::setColorSpec,
         onSetEnableBlur = viewModel::setEnableBlur,
-        onSetEnableFloatingBottomBar = viewModel::setEnableFloatingBottomBar,
+        onSetBottomBarStyle = viewModel::setBottomBarStyle,
         onSetEnableFloatingBottomBarBlur = viewModel::setEnableFloatingBottomBarBlur,
-        onSetEnableLauncherFloatingToolbar = viewModel::setEnableLauncherFloatingToolbar,
         onSetEnableNavigationBadge = viewModel::setEnableNavigationBadge,
         onSetShowTopAppBar = viewModel::setShowTopAppBar,
         onSetTopAppBarStyle = viewModel::setTopAppBarStyle,
         onSetShowNavigationBar = viewModel::setShowNavigationBar,
         onSetNavTransitionStyle = viewModel::setNavTransitionStyle,
         onSetNavigationBarMode = viewModel::setNavigationBarMode,
-        onSetFloatingNavigationBarStyle = viewModel::setFloatingNavigationBarStyle,
-        onSetFloatingNavigationBarPosition = viewModel::setFloatingNavigationBarPosition,
         onSetEnablePredictiveBack = { enabled ->
             viewModel.setEnablePredictiveBack(enabled)
             M3TimApplication.setEnableOnBackInvokedCallback(context.applicationInfo, enabled)

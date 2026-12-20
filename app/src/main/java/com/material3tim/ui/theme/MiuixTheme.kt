@@ -25,6 +25,36 @@ fun MiuixM3TimTheme(
     val context = LocalContext.current
     val systemDarkTheme = isSystemInDarkTheme()
     val darkTheme = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && systemDarkTheme)
+
+    val controller = buildMiuixThemeController(appSettings)
+
+    MiuixTheme(
+        controller = controller,
+        content = {
+            LaunchedEffect(darkTheme) {
+                val window = (context as? Activity)?.window ?: return@LaunchedEffect
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            CompositionLocalProvider(
+                LocalContentColor provides MiuixTheme.colorScheme.onBackground,
+            ) {
+                content()
+            }
+        }
+    )
+}
+
+/**
+ * 由 AppSettings 构建 miuix ThemeController；Miuix 模式的整体主题与
+ * 「M3E 模式下渲染 Miuix 风格底栏」的局部主题共用同一套取色。
+ */
+@Composable
+fun buildMiuixThemeController(appSettings: AppSettings): ThemeController {
+    val systemDarkTheme = isSystemInDarkTheme()
+    val darkTheme = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && systemDarkTheme)
     // SPEC 2026 只支持 CMF：实际生效风格归一成 CMF（miuix 的 ThemePaletteStyle 已包含 Cmf）。
     val colorSpec = appSettings.colorSpec
     val colorStyle = colorSpec.effectiveStyle(appSettings.paletteStyle)
@@ -43,7 +73,7 @@ fun MiuixM3TimTheme(
     }
 
     val monetSeed = rememberMonetSeedColor()
-    val monetContext = LocalMonetContext.current ?: context
+    val monetContext = LocalMonetContext.current ?: LocalContext.current
     val dynamicSeed = if (appSettings.keyColor == 0 && appSettings.colorMode.isMonet && monetSeed == null) {
         try {
             if (darkTheme) dynamicDarkColorScheme(monetContext).primary
@@ -60,7 +90,7 @@ fun MiuixM3TimTheme(
         else -> null
     }
 
-    val controller = ThemeController(
+    return ThemeController(
         when (appSettings.colorMode) {
             ColorMode.SYSTEM -> ColorSchemeMode.System
             ColorMode.LIGHT -> ColorSchemeMode.Light
@@ -73,23 +103,5 @@ fun MiuixM3TimTheme(
         isDark = darkTheme,
         paletteStyle = miuixPaletteStyle,
         colorSpec = miuixColorSpec,
-    )
-
-    MiuixTheme(
-        controller = controller,
-        content = {
-            LaunchedEffect(darkTheme) {
-                val window = (context as? Activity)?.window ?: return@LaunchedEffect
-                WindowInsetsControllerCompat(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !darkTheme
-                    isAppearanceLightNavigationBars = !darkTheme
-                }
-            }
-            CompositionLocalProvider(
-                LocalContentColor provides MiuixTheme.colorScheme.onBackground,
-            ) {
-                content()
-            }
-        }
     )
 }

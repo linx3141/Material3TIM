@@ -49,6 +49,7 @@ import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.screen.chat.rememberPaneBack
 
 /**
  * 新的朋友页（Material 3 Expressive 风格）：
@@ -79,7 +80,7 @@ fun NewFriendsMaterial(
                 title = { Text(stringResource(R.string.new_friends_title)) },
                 navigationIcon = {
                     TopBarBackButton(
-                        onClick = { navigator.pop() },
+                        onClick = rememberPaneBack { navigator.pop() },
                         contentDescription = stringResource(R.string.back),
                     )
                 },

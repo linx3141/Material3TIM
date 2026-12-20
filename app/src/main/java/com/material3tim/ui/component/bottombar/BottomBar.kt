@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.material3tim.ui.LocalMainPagerState
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.util.shouldShowSplitPane
@@ -103,29 +104,106 @@ internal fun badgeFor(index: Int, state: NavigationBadgeState): NavBadge? = when
     else -> null
 }
 
+/** 底栏风格值（与设置 bottom_bar_style 一一对应，不跟随 UI 模式）。 */
+enum class BottomBarStyle(val value: Int) {
+    /** 底栏 Miuix（miuix NavigationBar）。 */
+    MiuixStandard(0),
+
+    /** 底栏 MD（material3 ShortNavigationBar）。 */
+    MaterialStandard(1),
+
+    /** 悬浮 Miuix（miuix-glass GlassNavigationBar）。 */
+    MiuixFloating(2),
+
+    /** 悬浮 MD（Launcher3 微件页同款可滚动工具条）。 */
+    MaterialFloating(3),
+
+    /** 悬浮 iOS-like（自定义液体玻璃 FloatingBottomBar）。 */
+    IosLike(4);
+
+    companion object {
+        fun fromValue(value: Int): BottomBarStyle =
+            entries.firstOrNull { it.value == value } ?: MaterialStandard
+    }
+}
+
 @Composable
-fun useNavigationRail(enableFloatingBottomBar: Boolean): Boolean {
-    return shouldShowSplitPane() && !(LocalUiMode.current == UiMode.Miuix && enableFloatingBottomBar)
+fun useNavigationRail(floatingBottomBar: Boolean): Boolean {
+    return shouldShowSplitPane() && !floatingBottomBar
 }
 
 @Composable
 fun BottomBar(
+    style: BottomBarStyle,
     blurBackdrop: LayerBackdrop?,
     backdrop: Backdrop,
     navigationBadge: NavigationBadgeState,
     modifier: Modifier = Modifier,
     onProfileLongPress: () -> Unit = {},
 ) {
-    when (LocalUiMode.current) {
-        UiMode.Miuix -> BottomBarMiuix(
-            blurBackdrop,
-            backdrop,
-            navigationBadge,
-            modifier,
-            onProfileLongPress,
-        )
+    when (style) {
+        // M3E 模式下没有 miuix 主题：用同一套 AppSettings 取色补局部 MiuixTheme。
+        BottomBarStyle.MiuixStandard, BottomBarStyle.MiuixFloating, BottomBarStyle.IosLike ->
+            WithMiuixTheme {
+                BottomBarMiuix(
+                    style = style,
+                    blurBackdrop = blurBackdrop,
+                    backdrop = backdrop,
+                    navigationBadge = navigationBadge,
+                    modifier = modifier,
+                    onProfileLongPress = onProfileLongPress,
+                )
+            }
 
-        UiMode.Material -> BottomBarMaterial(navigationBadge, onProfileLongPress)
+        // Miuix 模式下没有 material3 主题：补局部 MaterialExpressiveTheme。
+        BottomBarStyle.MaterialStandard -> WithMaterialTheme {
+            BottomBarMaterial(navigationBadge, onProfileLongPress)
+        }
+
+        BottomBarStyle.MaterialFloating -> WithMaterialTheme {
+            val mainState = LocalMainPagerState.current
+            LauncherFloatingBottomBar(
+                navigationBadge = navigationBadge,
+                selectedPage = mainState.selectedPage,
+                onSelectPage = { mainState.animateToPage(it) },
+                modifier = modifier,
+                onProfileLongPress = onProfileLongPress,
+            )
+        }
+    }
+}
+
+/** 跨 UI 模式自由搭配底栏风格：在对方模式下渲染时补齐对应主题，保证颜色正确。 */
+@Composable
+private fun WithMiuixTheme(content: @Composable () -> Unit) {
+    if (LocalUiMode.current == UiMode.Miuix) {
+        content()
+    } else {
+        val controller = com.material3tim.ui.theme.buildMiuixThemeController(
+            com.material3tim.ui.theme.ThemeController.getAppSettings(),
+        )
+        top.yukonga.miuix.kmp.theme.MiuixTheme(controller = controller, content = content)
+    }
+}
+
+@Composable
+private fun WithMaterialTheme(content: @Composable () -> Unit) {
+    if (LocalUiMode.current == UiMode.Material) {
+        content()
+    } else {
+        val appSettings = com.material3tim.ui.theme.ThemeController.getAppSettings()
+        val dark = com.material3tim.ui.theme.isInDarkTheme()
+        androidx.compose.material3.MaterialExpressiveTheme(
+            colorScheme = com.material3tim.ui.theme.rememberM3TimColorScheme(
+                seedColor = if (appSettings.keyColor == 0) androidx.compose.ui.graphics.Color.Unspecified
+                else androidx.compose.ui.graphics.Color(appSettings.keyColor),
+                isDark = dark,
+                isAmoled = appSettings.colorMode.isAmoled,
+                paletteStyle = appSettings.paletteStyle,
+                colorSpec = appSettings.colorSpec,
+            ),
+            content = content,
+        )
     }
 }
 
