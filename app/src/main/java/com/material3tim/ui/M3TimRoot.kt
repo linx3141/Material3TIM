@@ -68,52 +68,19 @@ import com.material3tim.ui.navigation3.Navigator
 import com.material3tim.ui.navigation3.CrossActivityTransition
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.navigation3.rememberNavigator
-import com.material3tim.ui.screen.about.AboutScreen
-import com.material3tim.ui.screen.chat.ChatDetailScreen
-import com.material3tim.ui.screen.forward.ForwardScreen
-import com.material3tim.ui.screen.chat.ChatInfoScreen
-import com.material3tim.ui.screen.chat.ChatMembersScreen
-import com.material3tim.ui.screen.chat.AddFriendScreen
-import com.material3tim.ui.screen.chat.ScanQrScreen
-import com.material3tim.ui.screen.chat.AddFriendVerifyScreen
-import com.material3tim.ui.screen.chat.ChatSearchScreen
-import com.material3tim.ui.screen.search.GlobalSearchScreen
-import com.material3tim.ui.screen.chat.CreateGroupScreen
-import com.material3tim.ui.screen.chat.ChatNoticeDetailScreen
-import com.material3tim.ui.screen.chat.GroupFilesScreen
-import com.material3tim.ui.screen.chat.ChatNoticeScreen
+import com.material3tim.ui.screen.chat.toPaneEntry
+import com.material3tim.ui.screen.chat.toRoute
 import com.material3tim.ui.screen.chat.ChatPager
-import com.material3tim.ui.screen.chat.ChatImageScreen
-import com.material3tim.ui.screen.chat.GroupAssistantScreen
-import com.material3tim.ui.screen.chat.ChatRecordScreen
-import com.material3tim.ui.screen.chat.ChatVideoScreen
-import com.material3tim.ui.screen.colorpalette.ColorPaletteScreen
-import com.material3tim.ui.screen.contacts.ContactDetailScreen
 import com.material3tim.ui.screen.contacts.ContactsPager
-import com.material3tim.ui.screen.contacts.GroupChatsScreen
-import com.material3tim.ui.screen.contacts.NewFriendsScreen
-import com.material3tim.ui.screen.contacts.OfficialAccountsScreen
-import com.material3tim.ui.screen.contacts.TagsScreen
-import com.material3tim.ui.screen.profile.EditProfileScreen
-import com.material3tim.ui.screen.profile.ChannelsScreen
-import com.material3tim.ui.screen.profile.FavoritesScreen
-import com.material3tim.ui.screen.profile.FilesScreen
 import com.material3tim.ui.screen.profile.ProfilePager
-import com.material3tim.ui.screen.profile.ServicesScreen
-import com.material3tim.ui.screen.profile.SupportDevelopmentScreen
-import com.material3tim.ui.screen.profile.WalletScreen
-import com.material3tim.ui.screen.settings.SettingPager
 import com.material3tim.ui.theme.LocalColorMode
 import com.material3tim.ui.theme.LocalEnableBlur
-import com.material3tim.ui.theme.LocalEnableFloatingBottomBar
+import com.material3tim.ui.theme.LocalBottomBarStyle
 import com.material3tim.ui.theme.LocalEnableFloatingBottomBarBlur
-import com.material3tim.ui.theme.LocalEnableLauncherFloatingToolbar
 import com.material3tim.ui.theme.LocalEnableNavigationBadge
 import com.material3tim.ui.theme.LocalShowNavigationBar
 import com.material3tim.ui.theme.LocalShowTopAppBar
 import com.material3tim.ui.theme.LocalTopAppBarStyle
-import com.material3tim.ui.theme.LocalFloatingNavigationBarPosition
-import com.material3tim.ui.theme.LocalFloatingNavigationBarStyle
 import com.material3tim.ui.theme.LocalNavigationBarMode
 import com.material3tim.ui.theme.M3TimTheme
 import com.material3tim.ui.util.rememberBlurBackdrop
@@ -161,13 +128,39 @@ fun M3TimRoot(
         LaunchedEffect(darkMode) { onDarkModeChanged(darkMode) }
 
         val navigator = rememberNavigator(Route.Main)
+        // 折叠/展开智能迁移：宽窄切换时把当前页面栈在「整页路由」与「右侧栏」之间搬运，
+        // 用户停留在同一内容上（窄屏整页聊天 → 展开进右栏；右栏内容 → 折叠变整页压栈）。
+        val splitPaneNow = com.material3tim.ui.util.shouldShowSplitPane()
+        LaunchedEffect(splitPaneNow) {
+            if (splitPaneNow) {
+                // 窄 → 宽：栈顶连续的聊天/资料/群信息整页路由拉回右侧栏（保持原顺序）。
+                val migratable = navigator.backStack.toList()
+                    .filterIsInstance<Route>()
+                    .drop(1)
+                    .takeLastWhile { it.toPaneEntry() != null }
+                if (migratable.isNotEmpty()) {
+                    repeat(migratable.size) { navigator.pop() }
+                    com.material3tim.ui.screen.chat.ChatPaneState.migrate(
+                        migratable.mapNotNull { it.toPaneEntry() },
+                    )
+                }
+            } else {
+                // 宽 → 窄：右侧栏栈自底向上压成整页路由，保持返回链。
+                val entries = com.material3tim.ui.screen.chat.ChatPaneState.backStack.toList()
+                if (entries.isNotEmpty()) {
+                    com.material3tim.ui.screen.chat.ChatPaneState.clear()
+                    entries.forEach { entry -> navigator.push(entry.toRoute()) }
+                }
+            }
+        }
         // 通知点击跳转：TimUiHook 从 Intent 里取出会话 id 后在这里消费并打开聊天页。
         val pendingChatId by
             com.material3tim.data.source.NavigationRequests.requests.collectAsStateWithLifecycle()
         LaunchedEffect(pendingChatId) {
             val id = pendingChatId ?: return@LaunchedEffect
             com.material3tim.data.source.NavigationRequests.consume(id)
-            navigator.push(Route.ChatDetail(id))
+            // 宽屏双栏：通知点击直接落到右侧详情栏；窄屏压栈整页聊天。
+            com.material3tim.ui.screen.chat.openChatDetail(navigator, id)
         }
         // 前后台状态（通知/后台提醒用来判断是否需要在通知栏提醒）。
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -206,16 +199,13 @@ fun M3TimRoot(
             LocalDensity provides density,
             LocalColorMode provides appSettings.colorMode.value,
             LocalEnableBlur provides uiState.enableBlur,
-            LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
+            LocalBottomBarStyle provides uiState.bottomBarStyle,
             LocalEnableFloatingBottomBarBlur provides uiState.enableFloatingBottomBarBlur,
-            LocalEnableLauncherFloatingToolbar provides uiState.enableLauncherFloatingToolbar,
             LocalEnableNavigationBadge provides uiState.enableNavigationBadge,
             LocalShowTopAppBar provides uiState.showTopAppBar,
             LocalTopAppBarStyle provides uiState.topAppBarStyle,
             LocalShowNavigationBar provides uiState.showNavigationBar,
             LocalNavigationBarMode provides uiState.navigationBarMode,
-            LocalFloatingNavigationBarStyle provides uiState.floatingNavigationBarStyle,
-            LocalFloatingNavigationBarPosition provides uiState.floatingNavigationBarPosition,
             LocalUiMode provides uiMode,
             com.material3tim.ui.theme.LocalMonetContext provides monetContext,
             androidx.activity.compose.LocalActivityResultRegistryOwner provides
@@ -254,114 +244,39 @@ fun M3TimRoot(
                         onBack = { navigator.pop() },
                     ) {
                         entry<Route.Main>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
-                        entry<Route.Settings>(swipeDismiss = swipeDismiss) { SettingPager(navigator) }
-                        entry<Route.SupportDevelopment>(swipeDismiss = swipeDismiss) {
-                            SupportDevelopmentScreen()
-                        }
-                        entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
-                        entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
-                        entry<Route.ChatDetail>(swipeDismiss = swipeDismiss) { key ->
-                            ChatDetailScreen(key.chatId, key.jumpToSeq, key.jumpToMsgId)
-                        }
-                        entry<Route.GroupAssistant>(swipeDismiss = swipeDismiss) {
-                            GroupAssistantScreen()
-                        }
-                        entry<Route.ForwardGroupAssistant>(swipeDismiss = swipeDismiss) { key ->
-                            GroupAssistantScreen(
-                                forwardSrcChatId = key.srcChatId,
-                                forwardMsgIds = key.msgIds,
-                                forwardPreview = key.preview,
-                            )
-                        }
-                        entry<Route.ChatSearch>(swipeDismiss = swipeDismiss) { key ->
-                            ChatSearchScreen(key.chatId)
-                        }
-                        entry<Route.GlobalSearch>(swipeDismiss = swipeDismiss) {
-                            GlobalSearchScreen()
-                        }
-                        entry<Route.AddFriend>(swipeDismiss = swipeDismiss) { AddFriendScreen() }
-                        entry<Route.ScanQr>(swipeDismiss = swipeDismiss) {
-                            ScanQrScreen(onClose = { navigator.pop() })
-                        }
-                        entry<Route.AddFriendVerify>(swipeDismiss = swipeDismiss) { key ->
-                            AddFriendVerifyScreen(
-                                uid = key.uid,
-                                uin = key.uin,
-                                name = key.name,
-                                detail = key.detail,
-                                phone = key.phone,
-                                token = key.token,
-                            )
-                        }
-                        entry<Route.CreateGroup>(swipeDismiss = swipeDismiss) { CreateGroupScreen() }
-                        entry<Route.ChatInfo>(swipeDismiss = swipeDismiss) { key ->
-                            ChatInfoScreen(key.chatId)
-                        }
-                        entry<Route.ChatMembers>(swipeDismiss = swipeDismiss) { key ->
-                            ChatMembersScreen(key.chatId)
-                        }
-                        entry<Route.ChatNotice>(swipeDismiss = swipeDismiss) { key ->
-                            ChatNoticeScreen(key.chatId)
-                        }
-                        entry<Route.ChatNoticeDetail>(swipeDismiss = swipeDismiss) { key ->
-                            ChatNoticeDetailScreen(key.chatId, key.noticeId)
-                        }
-                        entry<Route.ChatFiles>(swipeDismiss = swipeDismiss) { key ->
-                            GroupFilesScreen(
-                                chatId = key.chatId,
-                                initialFolderId = key.folderId,
-                                initialFolderName = key.folderName,
-                            )
-                        }
-                        entry<Route.ChatRecord>(swipeDismiss = swipeDismiss) { key ->
-                            ChatRecordScreen(
-                                chatId = key.chatId,
-                                msgId = key.msgId,
-                                elementId = key.elementId,
-                                parentMsgId = key.parentMsgId,
-                                rootMsgId = key.rootMsgId,
-                            )
-                        }
-                        entry<Route.Forward>(swipeDismiss = swipeDismiss) { key ->
-                            ForwardScreen(key.srcChatId, key.msgIds, key.preview, key.merged)
-                        }
-                        entry<Route.ChatImage>(swipeDismiss = swipeDismiss) { key ->
-                            ChatImageScreen(
-                                imagePath = key.imagePath,
-                                chatId = key.chatId,
-                                msgId = key.msgId,
-                                elementId = key.elementId,
-                            )
-                        }
-                        entry<Route.ChatVideo>(swipeDismiss = swipeDismiss) { key ->
-                            ChatVideoScreen(
-                                videoPath = key.videoPath,
-                                thumbnailPath = key.thumbnailPath,
-                                chatId = key.chatId,
-                                msgId = key.msgId,
-                                elementId = key.elementId,
-                                videoWidth = key.videoWidth,
-                                videoHeight = key.videoHeight,
-                            )
-                        }
-                        entry<Route.ContactDetail>(swipeDismiss = swipeDismiss) { key ->
-                            ContactDetailScreen(
-                                contactId = key.contactId,
-                                chatId = key.chatId,
-                                uid = key.uid,
-                                uin = key.uin,
-                            )
-                        }
-                        entry<Route.NewFriends>(swipeDismiss = swipeDismiss) { NewFriendsScreen() }
-                        entry<Route.GroupChats>(swipeDismiss = swipeDismiss) { GroupChatsScreen() }
-                        entry<Route.Tags>(swipeDismiss = swipeDismiss) { TagsScreen() }
-                        entry<Route.OfficialAccounts>(swipeDismiss = swipeDismiss) { OfficialAccountsScreen() }
-                        entry<Route.EditProfile>(swipeDismiss = swipeDismiss) { EditProfileScreen() }
-                        entry<Route.Channels>(swipeDismiss = swipeDismiss) { ChannelsScreen() }
-                        entry<Route.Favorites>(swipeDismiss = swipeDismiss) { FavoritesScreen() }
-                        entry<Route.Files>(swipeDismiss = swipeDismiss) { FilesScreen() }
-                        entry<Route.Wallet>(swipeDismiss = swipeDismiss) { WalletScreen() }
-                        entry<Route.Services>(swipeDismiss = swipeDismiss) { ServicesScreen() }
+                        entry<Route.Settings>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.SupportDevelopment>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.About>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatDetail>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.GroupAssistant>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ForwardGroupAssistant>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatSearch>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.GlobalSearch>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.AddFriend>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ScanQr>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.AddFriendVerify>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.CreateGroup>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatInfo>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatMembers>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatNotice>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatNoticeDetail>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatFiles>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatRecord>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Forward>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatImage>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ChatVideo>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.ContactDetail>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.NewFriends>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.GroupChats>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Tags>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.OfficialAccounts>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.EditProfile>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Channels>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Favorites>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Files>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Wallet>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
+                        entry<Route.Services>(swipeDismiss = swipeDismiss) { key -> RouteContent(key) }
                     }
                 }
 

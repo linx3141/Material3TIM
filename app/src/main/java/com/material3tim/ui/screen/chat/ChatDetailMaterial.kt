@@ -325,6 +325,10 @@ internal fun ChatDetailMaterial(
     hasMoreOlder: Boolean = true,
     onAttachAction: (ChatAttachAction) -> Unit = {},
     onCameraAction: (Boolean) -> Unit = {},
+    /** 页面拖放：外部应用拖入的 Uri（图片/视频/文件）或纯文本，由 ChatDetailScreen 分流。 */
+    onExternalContent: (List<android.net.Uri>, String?) -> Unit = { _, _ -> },
+    /** 长按粘贴拦截：剪贴板含图片时「粘贴」= 图片进待发条；返回 false 走默认文本粘贴。 */
+    onClipboardImagePaste: () -> Boolean = { false },
     onSendCustomEmoji: (CustomEmoji) -> Unit = {},
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { _, _ -> },
     onSendSuperEmoji: (SuperEmojiItem) -> Unit = {},
@@ -366,6 +370,8 @@ internal fun ChatDetailMaterial(
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     // 右下角浮动按钮层：底部距离 = 输入栏高度 + margin（与右侧 margin 相同）。
     var composerBarHeightPx by remember { mutableIntStateOf(0) }
+    // 拖放悬停：拖影进入页面时输入框高亮（「可放到这」状态）。
+    var mediaDragHover by remember { mutableStateOf(false) }
     // 引用条高度：显示时浮动按钮整体上移，避免挡住引用内容。
     var replyBarHeightPx by remember { mutableIntStateOf(0) }
     // 表情/附件面板高度：面板像键盘一样把整块内容（聊天记录 + 输入栏）向上顶，而不是压缩列表高度。
@@ -845,7 +851,9 @@ internal fun ChatDetailMaterial(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(sheetTopCorner)
-                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        // 拖放目标挂页面内容根：厂商框架要求拖入区有接收者才放行跨应用拖拽。
+                        .then(chatMediaDropModifier(onExternalContent) { mediaDragHover = it }),
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                     // 下拉加载更早消息：M3E 的 PullToRefreshBox（与消息列表页同一套加载动画）。
@@ -978,6 +986,8 @@ internal fun ChatDetailMaterial(
                                     keyboardHeight = keyboardHeightState,
                                     inputFocusRequester = chatInputFocusRequester,
                                     onStartVoiceRecord = onStartVoiceRecord,
+                                    onClipboardImagePaste = onClipboardImagePaste,
+                                    mediaDragHover = mediaDragHover,
                                 )
                             },
                             panel = {
@@ -2779,6 +2789,10 @@ private fun ChatInputBarMaterial(
     keyboardHeight: State<Dp>,
     inputFocusRequester: FocusRequester? = null,
     onStartVoiceRecord: () -> Unit = {},
+    /** 长按「粘贴」拦截：剪贴板含图片 → 图片进待发条；false = 默认文本粘贴。 */
+    onClipboardImagePaste: () -> Boolean = { false },
+    /** 拖放悬停：输入胶囊高亮提示「可放到这」。 */
+    mediaDragHover: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -2820,6 +2834,15 @@ private fun ChatInputBarMaterial(
         }
     }
 
+    // 长按工具栏拦截：剪贴板含图片时「粘贴」= 图片进待发条（见 ImagePasteTextToolbar）。
+    val platformTextToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
+    val imagePasteToolbar = androidx.compose.runtime.remember(platformTextToolbar, onClipboardImagePaste) {
+        ImagePasteTextToolbar(platformTextToolbar, onClipboardImagePaste)
+    }
+    // 包裹根布局给文本框提供拦截后的工具栏（块内不重排缩进）。
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalTextToolbar provides imagePasteToolbar,
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3060,6 +3083,7 @@ private fun ChatInputBarMaterial(
             )
         }
     }
+    }
 }
 
 /**
@@ -3213,7 +3237,7 @@ private fun ChatRecordBubbleMaterial(
 ) {
     val navigator = LocalNavigator.current
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
-    val onRecordClick = onChatRecordBubbleClick(message) { route -> navigator.push(route) }
+    val onRecordClick = onChatRecordBubbleClick(message) { route -> openPanePage(navigator, route) }
     val count = message.chatRecordCount.coerceAtLeast(message.chatRecordSummary.size)
     Surface(
         shape = chatBubbleShape(position, message.isMe),
@@ -3467,7 +3491,7 @@ private fun VideoBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
             context = context,
             message = message,
             thumbnailPath = thumbPath.orEmpty(),
-        ) { route -> navigator.push(route) }
+        ) { route -> openPanePage(navigator, route) }
     }
     Box(
         modifier = Modifier

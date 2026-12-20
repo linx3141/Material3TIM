@@ -48,6 +48,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -318,6 +319,10 @@ internal fun ChatDetailMiuix(
     hasMoreOlder: Boolean = true,
     onAttachAction: (ChatAttachAction) -> Unit = {},
     onCameraAction: (Boolean) -> Unit = {},
+    /** 页面拖放：外部应用拖入的 Uri（图片/视频/文件）或纯文本，由 ChatDetailScreen 分流。 */
+    onExternalContent: (List<android.net.Uri>, String?) -> Unit = { _, _ -> },
+    /** 长按粘贴拦截：剪贴板含图片时「粘贴」= 图片进待发条；返回 false 走默认文本粘贴。 */
+    onClipboardImagePaste: () -> Boolean = { false },
     onSendCustomEmoji: (CustomEmoji) -> Unit = {},
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { _, _ -> },
     onSendSuperEmoji: (SuperEmojiItem) -> Unit = {},
@@ -367,6 +372,8 @@ internal fun ChatDetailMiuix(
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     var composerBarHeightPx by remember { mutableIntStateOf(0) }
+    // 拖放悬停：拖影进入页面时输入框高亮（「可放到这」状态）。
+    var mediaDragHover by remember { mutableStateOf(false) }
     // 实测玻璃顶栏高度：PullToRefresh 的 header 必须画在顶栏下方，否则会被顶栏/内容背景覆盖。
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     // 引用条高度：显示时浮动按钮整体上移，避免挡住引用内容。
@@ -735,7 +742,10 @@ internal fun ChatDetailMiuix(
     // 气泡/表情/附件长按菜单：LocalGlassMenu 下发给页面内触发方；host 放在页面 Box 末尾，
     // 位于 NavDisplay 内容层（返回处理器注册在页面处理器之后 → 返回先关菜单再退出页面）。
     CompositionLocalProvider(LocalGlassMenu provides glassMenu) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier
+        .fillMaxSize()
+        // 拖放目标挂页面根：厂商框架要求拖入区有接收者才放行跨应用拖拽。
+        .then(chatMediaDropModifier(onExternalContent) { mediaDragHover = it })) {
     CompositionLocalProvider(
         LocalMessageMenuAction provides { action, menuMessage ->
             if (action == MessageMenuAction.ADD_TO_FAVORITE) {
@@ -1128,6 +1138,8 @@ internal fun ChatDetailMiuix(
                                 imeController = imeController,
                                 inputFocusRequester = chatInputFocusRequester,
                                 onStartVoiceRecord = onStartVoiceRecord,
+                                onClipboardImagePaste = onClipboardImagePaste,
+                                mediaDragHover = mediaDragHover,
                             )
                         },
                         panel = {
@@ -2740,6 +2752,10 @@ private fun ChatInputBarMiuix(
     imeController: ChatImeController,
     inputFocusRequester: FocusRequester? = null,
     onStartVoiceRecord: () -> Unit = {},
+    /** 长按「粘贴」拦截：剪贴板含图片 → 图片进待发条；false = 默认文本粘贴。 */
+    onClipboardImagePaste: () -> Boolean = { false },
+    /** 拖放悬停：输入胶囊高亮提示「可放到这」。 */
+    mediaDragHover: Boolean = false,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -2778,6 +2794,15 @@ private fun ChatInputBarMiuix(
         }
     }
 
+    // 长按工具栏拦截：剪贴板含图片时「粘贴」= 图片进待发条（见 ImagePasteTextToolbar）。
+    val platformTextToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
+    val imagePasteToolbar = androidx.compose.runtime.remember(platformTextToolbar, onClipboardImagePaste) {
+        ImagePasteTextToolbar(platformTextToolbar, onClipboardImagePaste)
+    }
+    // 包裹根布局给文本框提供拦截后的工具栏（块内不重排缩进）。
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalTextToolbar provides imagePasteToolbar,
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2838,6 +2863,14 @@ private fun ChatInputBarMiuix(
                         Modifier
                             .clip(RoundedCornerShape(22.dp))
                             .background(colorScheme.surfaceContainerHigh)
+                    },
+                )
+                // 拖放悬停：主题色描边高亮「可放到这」。
+                .then(
+                    if (mediaDragHover) {
+                        Modifier.border(2.dp, colorScheme.primary, RoundedCornerShape(22.dp))
+                    } else {
+                        Modifier
                     },
                 )
                 .padding(start = 14.dp, end = 2.dp),
@@ -3007,6 +3040,7 @@ private fun ChatInputBarMiuix(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -3018,7 +3052,7 @@ private fun ChatRecordBubbleMiuix(
 ) {
     val navigator = LocalNavigator.current
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
-    val onRecordClick = onChatRecordBubbleClick(message) { route -> navigator.push(route) }
+    val onRecordClick = onChatRecordBubbleClick(message) { route -> openPanePage(navigator, route) }
     val count = message.chatRecordCount.coerceAtLeast(message.chatRecordSummary.size)
     Column(
         modifier = Modifier
@@ -3213,7 +3247,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
             context = context,
             message = message,
             thumbnailPath = thumbPath.orEmpty(),
-        ) { route -> navigator.push(route) }
+        ) { route -> openPanePage(navigator, route) }
     }
     Box(
         modifier = Modifier

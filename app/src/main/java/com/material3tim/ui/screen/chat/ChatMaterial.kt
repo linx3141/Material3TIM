@@ -117,6 +117,7 @@ fun ChatPagerMaterial(
     uiState: ChatUiState,
     actions: ChatActions,
     bottomInnerPadding: Dp,
+    paneSelectedChatId: String? = null,
 ) {
     val navigator = LocalNavigator.current
     // 群助手伪会话：点卡片进入群助手二级页，其它会话保持原行为。
@@ -125,9 +126,9 @@ fun ChatPagerMaterial(
     val onChatCardClick: (ChatItem) -> Unit = remember(actions) {
         { chat ->
             if (chat.id == GroupAssistantChatId) {
-                navigator.push(Route.GroupAssistant)
+                openPanePage(navigator, Route.GroupAssistant)
             } else if (chat.id == ChannelEntryChatId) {
-                navigator.push(Route.Channels)
+                openPanePage(navigator, Route.Channels)
             } else {
                 if (AppDataSources.hasLiveMessages) {
                     // 点击即预取（共享 in-flight 请求）：聊天页进入时直接 await，转场结束即可显示气泡。
@@ -215,17 +216,11 @@ fun ChatPagerMaterial(
     val homeKeyboardController = LocalSoftwareKeyboardController.current
     val onOpenSearchMessage: (GlobalSearchMessage) -> Unit = { message ->
         homeKeyboardController?.hide()
-        navigator.push(
-            Route.ChatDetail(
-                chatId = message.chatId,
-                jumpToSeq = message.msgSeq,
-                jumpToMsgId = message.msgId,
-            ),
-        )
+        openChatDetail(navigator, message.chatId, jumpToSeq = message.msgSeq, jumpToMsgId = message.msgId)
     }
     val onOpenSearchContact: (ContactItem) -> Unit = { contact ->
         homeKeyboardController?.hide()
-        navigator.push(Route.ContactDetail(contactId = contact.id))
+        openPaneProfile(navigator, contactId = contact.id)
     }
 
     ExpressiveScaffold(
@@ -345,7 +340,7 @@ fun ChatPagerMaterial(
                                 onOpenGroup = { group ->
                                     closeSearch()
                                     homeKeyboardController?.hide()
-                                    navigator.push(Route.ChatDetail(chatId = group.id))
+                                    openChatDetail(navigator, group.id)
                                 },
                             )
                         }
@@ -413,6 +408,7 @@ fun ChatPagerMaterial(
                                 chat = chat,
                                 actions = actions,
                                 scrolling = listState.isScrollInProgress,
+                                selected = paneSelectedChatId == chat.id,
                             ) {
                                 onChatCardClick(chat)
                             }
@@ -436,6 +432,7 @@ fun ChatPagerMaterial(
                                 chat = chat,
                                 actions = actions,
                                 scrolling = listState.isScrollInProgress,
+                                selected = paneSelectedChatId == chat.id,
                             ) {
                                 onChatCardClick(chat)
                             }
@@ -504,6 +501,8 @@ internal fun ChatListRowMaterial(
     chat: ChatItem,
     actions: ChatActions,
     scrolling: Boolean = false,
+    /** 双栏模式下当前详情栏选中的会话（列表高亮）。 */
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -512,8 +511,8 @@ internal fun ChatListRowMaterial(
 
     ChatCardActionMenuHost(chat = chat, actions = actions) {
         SegmentedListItem(
-            // 置顶会话不套用「选中」样式：与普通会话一致的 segmented 卡片（仅保留置顶标签/排序区分）。
-            selected = false,
+            // 宽屏双栏：选中的会话用 segmented 选中样式高亮（窄屏恒为 false，保持原行为）。
+            selected = selected,
             onClick = onClick,
             leadingContent = {
                 if (chat.id == ChannelEntryChatId) {

@@ -4,21 +4,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.widget.Toast
 import com.material3tim.R
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.component.SearchStatus
 import com.material3tim.ui.navigation3.Navigator
 import com.material3tim.ui.navigation3.Route
-
 /**
  * 消息页入口：持有 [ChatViewModel]，按 [LocalUiMode] 分发到 Material / Miuix 两套列表形式。
  * 列表视觉参考 KernelSU Manager 的超级用户列表。
+ *
+ * 宽屏（[shouldShowSplitPane]）：列表-详情双栏，点会话不再压栈，直接渲染到右侧详情栏；
+ * 窄屏保持原来的整页 [Route.ChatDetail] 压栈导航（双栏容器在 MainScreen 层，见 [SplitChatPaneContainer]）。
  */
 @Composable
 fun ChatPager(
@@ -45,12 +47,13 @@ fun ChatPager(
         }
     }
 
+    // 点会话统一入口：宽屏进右侧栏（MainScreen 级双栏），窄屏压栈整页。
     val actions = ChatActions(
         onRefresh = viewModel::onRefresh,
         onSearchTextChange = viewModel::updateSearchText,
         onSearchStatusChange = viewModel::updateSearchStatus,
         onClearSearch = viewModel::clearSearch,
-        onOpenChat = { chatId -> navigator.push(Route.ChatDetail(chatId)) },
+        onOpenChat = { chatId -> openChatDetail(navigator, chatId) },
         onCreateGroup = { navigator.push(Route.CreateGroup) },
         onAddFriend = { navigator.push(Route.AddFriend) },
         onScan = { navigator.push(Route.ScanQr) },
@@ -61,17 +64,24 @@ fun ChatPager(
         onListScrollStateChange = viewModel::setListScrollInProgress,
     )
 
+    // 双栏高亮：pane 里最近打开的会话（资料/群信息盖在上面时仍高亮其会话）。
+    val paneSelectedChatId = ChatPaneState.lastChatId.takeIf { isSplitPaneActive() }
+
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatPagerMiuix(
             uiState = uiState,
             actions = actions,
             bottomInnerPadding = bottomInnerPadding,
+            paneSelectedChatId = paneSelectedChatId,
         )
 
         UiMode.Material -> ChatPagerMaterial(
             uiState = uiState,
             actions = actions,
             bottomInnerPadding = bottomInnerPadding,
+            paneSelectedChatId = paneSelectedChatId,
         )
     }
 }
+
+
