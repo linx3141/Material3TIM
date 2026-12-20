@@ -143,11 +143,12 @@ fun ChatDetailScreen(
     }
 
     val resolvedChat = chat
+    val paneOnBack = LocalDetailPaneOnBack.current
     if (resolvedChat == null) {
         ChatDetailPlaceholder(
             loading = loading,
             failed = failed,
-            onBack = { navigator.pop() },
+            onBack = { if (paneOnBack != null) paneOnBack() else navigator.pop() },
             onRetry = { retryTick += 1 },
         )
         return
@@ -351,6 +352,8 @@ private fun ChatDetailContent(
     val context = androidx.compose.ui.platform.LocalContext.current
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
+    // 双栏模式下本页不是独立路由：返回 = 清空选中（pane 回到空态），不 pop 返回栈。
+    val paneOnBack = LocalDetailPaneOnBack.current
     // IME 补丁统一收敛到 ChatImeController（行为基线 v0.5.188），页面只做 attach/clearFocus/通知。
     val imeController = remember { ChatImeController(context) }
     androidx.compose.runtime.SideEffect { imeController.attach(view) }
@@ -360,8 +363,8 @@ private fun ChatDetailContent(
     // 标题返回：清焦点 + 收起 IME 后 pop（系统返回手势由系统先收键盘，不特殊处理）。
     val onBack: () -> Unit = {
         clearInputFocus()
-        imeController.hideIme("title-back")
-        navigator.pop()
+        imeController.hideIme(if (paneOnBack != null) "pane-back" else "title-back")
+        if (paneOnBack != null) paneOnBack() else navigator.pop()
     }
 
     val meName = stringResource(R.string.chat_sender_me)
@@ -378,7 +381,10 @@ private fun ChatDetailContent(
     // 横滑退出/任何 pop：本页不再是返回栈栈顶时立即收键盘（早于 dispose，覆盖横滑 dismiss 过渡动画），
     // 标题返回/系统返回同样经过此路径；再次压栈（如打开聊天信息页）时也会收起键盘，行为符合预期。
     val currentTopRoute = navigator.current()
-    val isTopChatRoute = currentTopRoute is Route.ChatDetail && currentTopRoute.chatId == chatId
+    // 双栏模式下详情常驻 Main 页（不占返回栈），压栈页（聊天信息等）会整页盖住 Main 使 pane 销毁，
+    // 因此 pane 内恒视为「栈顶」，避免组合期误触发 onRouteLeaving 收起输入法。
+    val isTopChatRoute = paneOnBack != null ||
+        (currentTopRoute is Route.ChatDetail && currentTopRoute.chatId == chatId)
     LaunchedEffect(isTopChatRoute) {
         if (!isTopChatRoute) {
             clearInputFocus()
@@ -637,7 +643,7 @@ private fun ChatDetailContent(
         val ids = selectedMessageIds.toList()
         if (ids.isNotEmpty()) {
             onExitSelection()
-            navigator.push(Route.Forward(chat.id, ids, merged = merged))
+            openPanePage(navigator, Route.Forward(chat.id, ids, merged = merged))
         }
     }
 
@@ -668,7 +674,7 @@ private fun ChatDetailContent(
     val onForwardMessage: (ChatMessage) -> Unit = { message ->
         val id = message.chatRecordMsgId
         if (id != 0L) {
-            navigator.push(Route.Forward(chat.id, listOf(id), preview = forwardPreviewOf(message)))
+            openPanePage(navigator, Route.Forward(chat.id, listOf(id), preview = forwardPreviewOf(message)))
         } else {
             android.widget.Toast.makeText(
                 context,
@@ -1325,31 +1331,25 @@ private fun ChatDetailContent(
     // 左滑引用：当前正在回复的消息（null 表示普通发送）
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
 
-    val onOpenInfo: () -> Unit = { navigator.push(Route.ChatInfo(chat.id)) }
+    // 宽屏双栏：群信息压入右侧栏（返回回聊天）；窄屏压栈整页。
+    val onOpenInfo: () -> Unit = { openPaneGroupInfo(navigator, chat.id) }
     // 群公告类型 ARK 卡片：进入当前会话的群公告页（不按外部链接打开）。
     val onArkGroupNoticeClick: (ChatMessage) -> Unit = { message ->
-        navigator.push(Route.ChatNotice(message.chatId.ifBlank { chat.id }))
+        openPanePage(navigator, Route.ChatNotice(message.chatId.ifBlank { chat.id }))
     }
     // 点消息头像进入统一「用户资料」页；系统消息/无发送者 uid 的消息不响应。
     // DataLine 设备会话（我的手机/电脑/平板）里消息的 senderUid 可能指向别的设备，
     // 资料页必须按「当前会话的设备类型」显示，否则会出现点我的电脑却显示我的手机。
     val onAvatarClick: (ChatMessage) -> Unit = { message ->
         if (chat.dataLineKind != 0) {
-            navigator.push(
-                Route.ContactDetail(
-                    contactId = "",
-                    chatId = chat.id,
-                    uid = DataLine.uid(chat.dataLineKind),
-                ),
-            )
+            openPaneProfile(navigator, contactId = "", chatId = chat.id, uid = DataLine.uid(chat.dataLineKind))
         } else if (message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()) {
-            navigator.push(
-                Route.ContactDetail(
-                    contactId = "",
-                    chatId = chat.id,
-                    uid = message.senderUid,
-                    uin = message.senderUin,
-                ),
+            openPaneProfile(
+                navigator,
+                contactId = "",
+                chatId = chat.id,
+                uid = message.senderUid,
+                uin = message.senderUin,
             )
         }
     }
@@ -1360,8 +1360,9 @@ private fun ChatDetailContent(
         when {
             message.isMe -> Unit
             chat.dataLineKind != 0 -> Unit
-            chat.isGroup && uid.isNotBlank() -> navigator.push(Route.ChatDetail("tim_1_$uid"))
-            else -> navigator.push(Route.ChatDetail(chat.id))
+            // 宽屏双栏：pane 内点头像直接换右侧栏会话；窄屏压栈整页。
+            chat.isGroup && uid.isNotBlank() -> openChatDetail(navigator, "tim_1_$uid")
+            else -> openChatDetail(navigator, chat.id)
         }
     }
 
@@ -2075,7 +2076,11 @@ private fun ChatDetailContent(
         androidx.compose.runtime.DisposableEffect(chat.id) {
             onDispose {
                 val top = navForScroll.current()
-                val toChild = top is Route.ChatRecord ||
+                // 双栏：pane 里被资料/群信息覆盖时视为「去子页面」，返回时保留滚动位置。
+                val paneStillShowsChat = paneOnBack != null &&
+                    ChatPaneState.backStack.any { it is PaneEntry.Chat && it.chatId == chat.id }
+                val toChild = paneStillShowsChat ||
+                    top is Route.ChatRecord ||
                     top is Route.ChatImage ||
                     top is Route.ChatVideo ||
                     top is Route.Forward ||

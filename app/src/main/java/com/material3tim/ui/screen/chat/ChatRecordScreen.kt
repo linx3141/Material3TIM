@@ -204,7 +204,7 @@ fun ChatRecordScreen(
         }
     }
 
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     val onRetry: () -> Unit = {
         messages = emptyList()
         retryTick += 1

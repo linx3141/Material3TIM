@@ -87,14 +87,15 @@ fun ChatSearchScreen(chatId: String) {
         }
     }
 
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     val onKeywordChange: (String) -> Unit = { keyword = it }
     // 点击结果：进聊天详情页，用 jumpToSeq 定位到该条消息（定位由 ChatDetailScreen 实现）。
     val keyboardController = LocalSoftwareKeyboardController.current
     val onOpenMessage: (ChatMessage) -> Unit = { message ->
         // 先收起搜索键盘，避免进入聊天页后 IME 还挡着消息列表。
         keyboardController?.hide()
-        navigator.push(Route.ChatDetail(chatId = chatId, jumpToSeq = message.seq, jumpToMsgId = 0L))
+        // 宽屏双栏：回到消息页并写入右侧栏（带定位参数）；窄屏压栈整页。
+        openChatDetail(navigator, chatId, jumpToSeq = message.seq)
     }
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatSearchMiuix(

@@ -143,12 +143,14 @@ val LocalColorMode = staticCompositionLocalOf { 0 }
 
 val LocalEnableBlur = staticCompositionLocalOf { false }
 
-val LocalEnableFloatingBottomBar = staticCompositionLocalOf { false }
+/**
+ * 底栏风格（不跟随 UI 模式，可自由搭配）：
+ * 0=底栏 Miuix，1=底栏 MD，2=悬浮 Miuix（Glass），3=悬浮 MD（Launcher3 风格），4=悬浮 iOS-like。
+ */
+val LocalBottomBarStyle = staticCompositionLocalOf { 0 }
 
+/** 悬浮底栏（风格 2/3/4）的实时模糊。 */
 val LocalEnableFloatingBottomBarBlur = staticCompositionLocalOf { false }
-
-/** Launcher3 微件页同款可滚动悬浮底栏（替代普通底栏）。 */
-val LocalEnableLauncherFloatingToolbar = staticCompositionLocalOf { false }
 
 val LocalEnableNavigationBadge = staticCompositionLocalOf { true }
 
@@ -161,13 +163,7 @@ val LocalTopAppBarStyle = staticCompositionLocalOf { 1 }
 /** 是否显示底栏/侧栏（Miuix 主导航）。 */
 val LocalShowNavigationBar = staticCompositionLocalOf { true }
 
-/** 底部导航栏显示模式：0=图标+文本，1=仅图标，2=选中项显示文本。 */
+/** 底部导航栏显示模式（底栏 Miuix 风格）：0=图标+文本，1=仅图标，2=选中项显示文本。 */
 val LocalNavigationBarMode = staticCompositionLocalOf { 0 }
-
-/** 悬浮底栏风格：0=Original（miuix FloatingNavigationBar），1=Glass，2=iOS-like。 */
-val LocalFloatingNavigationBarStyle = staticCompositionLocalOf { 1 }
-
-/** 悬浮底栏位置（仅 Original 风格）：0=居中，1=靠左，2=靠右。 */
-val LocalFloatingNavigationBarPosition = staticCompositionLocalOf { 0 }
 
 val LocalModuleDescriptionMaxLines = staticCompositionLocalOf { 4 }

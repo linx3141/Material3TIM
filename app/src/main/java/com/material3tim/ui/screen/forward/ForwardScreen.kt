@@ -53,6 +53,8 @@ import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.screen.chat.GroupAssistantChatId
+import com.material3tim.ui.screen.chat.openPanePage
+import com.material3tim.ui.screen.chat.rememberPaneBack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -113,6 +115,8 @@ fun ForwardScreen(
 
     // 独立 App(无宿主消息数据源)里转发能力不可用：必须给出明确提示，不能点击后静默无反应。
     val forwardUnavailableMessage = stringResource(R.string.forward_unavailable)
+    // 发送成功后关掉本页：双栏弹 pane 栈，整页 pop。
+    val closeAfterSend = rememberPaneBack { navigator.pop() }
     val sendTo: (List<String>) -> Unit = { targets ->
         if (!sending && targets.isNotEmpty()) {
             val messageSource = AppDataSources.messageSource
@@ -144,7 +148,7 @@ fun ForwardScreen(
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                     sending = false
-                    if (ok) navigator.pop()
+                    if (ok) closeAfterSend()
                 }
             }
         }
@@ -155,7 +159,7 @@ fun ForwardScreen(
             // 群助手是伪会话：非多选时进入群助手群列表选择目标群；
             // 多选转发时不可选（与 TIM 原生一致）。
             if (!multiSelect) {
-                navigator.push(Route.ForwardGroupAssistant(srcChatId, msgIds, preview))
+                openPanePage(navigator, Route.ForwardGroupAssistant(srcChatId, msgIds, preview))
             }
         } else if (multiSelect) {
             selected = if (chat.id in selected) selected - chat.id else selected + chat.id
@@ -173,7 +177,7 @@ fun ForwardScreen(
             multiSelect = multiSelect,
             selected = selected,
             enabled = !sending,
-            onBack = { navigator.pop() },
+            onBack = rememberPaneBack { navigator.pop() },
             onToggleMultiSelect = {
                 multiSelect = !multiSelect
                 if (!multiSelect) selected = emptySet()
@@ -190,7 +194,7 @@ fun ForwardScreen(
             multiSelect = multiSelect,
             selected = selected,
             enabled = !sending,
-            onBack = { navigator.pop() },
+            onBack = rememberPaneBack { navigator.pop() },
             onToggleMultiSelect = {
                 multiSelect = !multiSelect
                 if (!multiSelect) selected = emptySet()

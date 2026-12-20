@@ -25,6 +25,43 @@ fun MiuixM3TimTheme(
     val context = LocalContext.current
     val systemDarkTheme = isSystemInDarkTheme()
     val darkTheme = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && systemDarkTheme)
+
+    val controller = buildMiuixThemeController(appSettings)
+
+    MiuixTheme(
+        controller = controller,
+        content = {
+            LaunchedEffect(darkTheme) {
+                val window = (context as? Activity)?.window ?: return@LaunchedEffect
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            CompositionLocalProvider(
+                LocalContentColor provides MiuixTheme.colorScheme.onBackground,
+            ) {
+                content()
+            }
+        }
+    )
+}
+
+/**
+ * 由 AppSettings 构建 miuix ThemeController；Miuix 模式的整体主题与
+ * 「M3E 模式下渲染 Miuix 风格底栏」的局部主题共用同一套取色。
+ *
+ * [matchMaterial]：对齐 Material 模式的取色语义（MD 模式下的局部主题用）——
+ * keyColor==0 时也回落系统 Monet 种子。Miuix 全局模式保持原语义（非 Monet 档
+ * 且未选主题色 → miuix 默认色板，miuixMonet 开关可控）。
+ */
+@Composable
+fun buildMiuixThemeController(
+    appSettings: AppSettings,
+    matchMaterial: Boolean = false,
+): ThemeController {
+    val systemDarkTheme = isSystemInDarkTheme()
+    val darkTheme = appSettings.colorMode.isDark || (appSettings.colorMode.isSystem && systemDarkTheme)
     // SPEC 2026 只支持 CMF：实际生效风格归一成 CMF（miuix 的 ThemePaletteStyle 已包含 Cmf）。
     val colorSpec = appSettings.colorSpec
     val colorStyle = colorSpec.effectiveStyle(appSettings.paletteStyle)
@@ -43,7 +80,7 @@ fun MiuixM3TimTheme(
     }
 
     val monetSeed = rememberMonetSeedColor()
-    val monetContext = LocalMonetContext.current ?: context
+    val monetContext = LocalMonetContext.current ?: LocalContext.current
     val dynamicSeed = if (appSettings.keyColor == 0 && appSettings.colorMode.isMonet && monetSeed == null) {
         try {
             if (darkTheme) dynamicDarkColorScheme(monetContext).primary
@@ -57,10 +94,20 @@ fun MiuixM3TimTheme(
     val resolvedKeyColor: Color? = when {
         appSettings.keyColor != 0 -> Color(appSettings.keyColor)
         appSettings.colorMode.isMonet -> monetSeed ?: dynamicSeed
+        matchMaterial -> monetSeed ?: dynamicSeed
         else -> null
     }
 
-    val controller = ThemeController(
+    // miuix 的种子色（keyColor/Monet seed）只在 Monet 模式生效——currentColors
+    // 对 System/Light/Dark 直接返回默认色板，选了主题色也会被丢弃（表现为
+    // 「找不到主题色」）。有种子时映射到对应 Monet 档位，种子才能真正驱动色板。
+    val colorSchemeMode = if (resolvedKeyColor != null) {
+        when (appSettings.colorMode) {
+            ColorMode.SYSTEM, ColorMode.MONET_SYSTEM -> ColorSchemeMode.MonetSystem
+            ColorMode.LIGHT, ColorMode.MONET_LIGHT -> ColorSchemeMode.MonetLight
+            else -> ColorSchemeMode.MonetDark
+        }
+    } else {
         when (appSettings.colorMode) {
             ColorMode.SYSTEM -> ColorSchemeMode.System
             ColorMode.LIGHT -> ColorSchemeMode.Light
@@ -68,28 +115,14 @@ fun MiuixM3TimTheme(
             ColorMode.MONET_SYSTEM -> ColorSchemeMode.MonetSystem
             ColorMode.MONET_LIGHT -> ColorSchemeMode.MonetLight
             ColorMode.MONET_DARK, ColorMode.DARK_AMOLED -> ColorSchemeMode.MonetDark
-        },
+        }
+    }
+
+    return ThemeController(
+        colorSchemeMode,
         keyColor = resolvedKeyColor,
         isDark = darkTheme,
         paletteStyle = miuixPaletteStyle,
         colorSpec = miuixColorSpec,
-    )
-
-    MiuixTheme(
-        controller = controller,
-        content = {
-            LaunchedEffect(darkTheme) {
-                val window = (context as? Activity)?.window ?: return@LaunchedEffect
-                WindowInsetsControllerCompat(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !darkTheme
-                    isAppearanceLightNavigationBars = !darkTheme
-                }
-            }
-            CompositionLocalProvider(
-                LocalContentColor provides MiuixTheme.colorScheme.onBackground,
-            ) {
-                content()
-            }
-        }
     )
 }

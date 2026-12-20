@@ -97,6 +97,7 @@ import com.material3tim.ui.component.miuix.SearchPager
 import com.material3tim.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
@@ -123,6 +124,7 @@ fun ChatPagerMiuix(
     uiState: ChatUiState,
     actions: ChatActions,
     bottomInnerPadding: Dp,
+    paneSelectedChatId: String? = null,
 ) {
     val navigator = LocalNavigator.current
     // 群助手伪会话：点卡片进入群助手二级页，其它会话保持原行为。
@@ -131,9 +133,9 @@ fun ChatPagerMiuix(
     val onChatCardClick: (ChatItem) -> Unit = remember(actions) {
         { chat ->
             if (chat.id == GroupAssistantChatId) {
-                navigator.push(Route.GroupAssistant)
+                openPanePage(navigator, Route.GroupAssistant)
             } else if (chat.id == ChannelEntryChatId) {
-                navigator.push(Route.Channels)
+                openPanePage(navigator, Route.Channels)
             } else {
                 if (AppDataSources.hasLiveMessages) {
                     // 点击即预取（共享 in-flight 请求）：聊天页进入时直接 await，转场结束即可显示气泡。
@@ -337,7 +339,7 @@ fun ChatPagerMiuix(
                                             Modifier.pointerInput(Unit) {
                                                 // 点顶部胶囊搜索框：进入全局搜索页（消息/联系人/群聊）。
                                                 detectTapGestures {
-                                                    navigator.push(Route.GlobalSearch)
+                                                    openPanePage(navigator, Route.GlobalSearch)
                                                 }
                                             }
                                         } else {
@@ -521,6 +523,7 @@ fun ChatPagerMiuix(
                                 chat = chat,
                                 actions = actions,
                                 onClick = { onChatCardClick(chat) },
+                                selected = paneSelectedChatId == chat.id,
                             )
                         }
                         item {
@@ -582,6 +585,8 @@ internal fun ChatCardMiuix(
     actions: ChatActions,
     onClick: () -> Unit,
     scrolling: Boolean = false,
+    /** 双栏模式下当前详情栏选中的会话：卡片底色换成 primaryContainer 高亮。 */
+    selected: Boolean = false,
 ) {
     ChatCardActionMenuHost(chat = chat, actions = actions) {
         Card(
@@ -591,6 +596,14 @@ internal fun ChatCardMiuix(
             onClick = onClick,
             showIndication = true,
             insideMargin = PaddingValues(start = 10.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            colors = if (selected) {
+                CardDefaults.defaultColors(
+                    color = colorScheme.primaryContainer,
+                    contentColor = colorScheme.onPrimaryContainer,
+                )
+            } else {
+                CardDefaults.defaultColors()
+            },
         ) {
             ChatRowContentMiuix(chat, scrolling = scrolling)
         }
