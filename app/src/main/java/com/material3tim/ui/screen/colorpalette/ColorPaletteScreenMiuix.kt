@@ -183,7 +183,7 @@ fun ColorPaletteScreenMiuix(
                             keyColor = uiState.keyColor,
                             isDark = isDark,
                             miuixMonet = uiState.miuixMonet,
-                            enableFloatingBottomBar = uiState.enableFloatingBottomBar,
+                            bottomBarStyle = uiState.bottomBarStyle,
                             enableFloatingBottomBarBlur = uiState.enableFloatingBottomBarBlur,
                             paletteStyle = state.currentPaletteStyle,
                             colorSpec = state.currentColorSpec,
@@ -410,18 +410,16 @@ fun ColorPaletteScreenMiuix(
                             add(MiuixLayoutSettingRow.ShowNavigationBar)
                             if (uiState.showNavigationBar) {
                                 add(MiuixLayoutSettingRow.NavigationBadge)
-                                if (!uiState.enableFloatingBottomBar) {
+                                add(MiuixLayoutSettingRow.BottomBarStyle)
+                                // 显示模式只对「底栏 Miuix」生效
+                                if (uiState.bottomBarStyle == 0) {
                                     add(MiuixLayoutSettingRow.NavigationBarMode)
                                 }
-                                add(MiuixLayoutSettingRow.FloatingBottomBar)
-                                if (uiState.enableFloatingBottomBar) {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        add(MiuixLayoutSettingRow.FloatingBottomBarBlur)
-                                    }
-                                    add(MiuixLayoutSettingRow.FloatingNavigationBarStyle)
-                                    if (uiState.floatingNavigationBarStyle.coerceIn(0, 2) == 0) {
-                                        add(MiuixLayoutSettingRow.FloatingNavigationBarPosition)
-                                    }
+                                // 模糊只对悬浮风格生效
+                                if (uiState.bottomBarStyle >= 2 &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                ) {
+                                    add(MiuixLayoutSettingRow.FloatingBottomBarBlur)
                                 }
                             }
                         }
@@ -445,8 +443,8 @@ fun ColorPaletteScreenMiuix(
                                     MiuixLayoutSettingRow.TopAppBarStyle -> ColorPaletteDropdownPreference(
                                         title = stringResource(R.string.settings_top_app_bar_style),
                                         items = listOf(
-                                            stringResource(R.string.settings_floating_navigation_bar_style_original),
-                                            stringResource(R.string.settings_floating_navigation_bar_style_glass),
+                                            stringResource(R.string.settings_top_bar_style_original),
+                                            stringResource(R.string.settings_top_bar_style_glass),
                                         ),
                                         selectedIndex = uiState.topAppBarStyle.coerceIn(0, 1),
                                         startAction = null,
@@ -489,39 +487,19 @@ fun ColorPaletteScreenMiuix(
                                         onSelectedIndexChange = actions.onSetNavigationBarMode,
                                     )
 
-                                    MiuixLayoutSettingRow.FloatingNavigationBarStyle -> ColorPaletteDropdownPreference(
-                                        title = stringResource(R.string.settings_floating_navigation_bar_style),
+                                    MiuixLayoutSettingRow.BottomBarStyle -> ColorPaletteDropdownPreference(
+                                        title = stringResource(R.string.settings_bottom_bar_style),
                                         items = listOf(
-                                            stringResource(R.string.settings_floating_navigation_bar_style_original),
-                                            stringResource(R.string.settings_floating_navigation_bar_style_glass),
-                                            stringResource(R.string.settings_floating_navigation_bar_style_ios_like),
+                                            stringResource(R.string.settings_bottom_bar_style_miuix),
+                                            stringResource(R.string.settings_bottom_bar_style_material),
+                                            stringResource(R.string.settings_bottom_bar_style_floating_miuix),
+                                            stringResource(R.string.settings_bottom_bar_style_floating_material),
+                                            stringResource(R.string.settings_bottom_bar_style_floating_ios_like),
                                         ),
-                                        selectedIndex = uiState.floatingNavigationBarStyle.coerceIn(0, 2),
+                                        selectedIndex = uiState.bottomBarStyle.coerceIn(0, 4),
                                         startAction = null,
                                         backdrop = backdrop,
-                                        onSelectedIndexChange = actions.onSetFloatingNavigationBarStyle,
-                                    )
-
-                                    MiuixLayoutSettingRow.FloatingNavigationBarPosition -> ColorPaletteDropdownPreference(
-                                        title = stringResource(R.string.settings_floating_navigation_bar_position),
-                                        items = listOf(
-                                            stringResource(R.string.settings_floating_navigation_bar_position_center),
-                                            stringResource(R.string.settings_floating_navigation_bar_position_start),
-                                            stringResource(R.string.settings_floating_navigation_bar_position_end),
-                                        ),
-                                        selectedIndex = uiState.floatingNavigationBarPosition.coerceIn(0, 2),
-                                        startAction = null,
-                                        backdrop = backdrop,
-                                        onSelectedIndexChange = actions.onSetFloatingNavigationBarPosition,
-                                    )
-
-                                    MiuixLayoutSettingRow.FloatingBottomBar -> SwitchPreference(
-                                        title = stringResource(id = R.string.settings_floating_bottom_bar),
-                                        summary = stringResource(id = R.string.settings_floating_bottom_bar_summary),
-                                        checked = uiState.enableFloatingBottomBar,
-                                        onCheckedChange = {
-                                            actions.onSetEnableFloatingBottomBar(it)
-                                        }
+                                        onSelectedIndexChange = actions.onSetBottomBarStyle,
                                     )
 
                                     MiuixLayoutSettingRow.FloatingBottomBarBlur -> SwitchPreference(
@@ -670,7 +648,7 @@ private fun ThemePreviewCardMiuix(
     keyColor: Int,
     isDark: Boolean,
     miuixMonet: Boolean,
-    enableFloatingBottomBar: Boolean = false,
+    bottomBarStyle: Int = 0,
     enableFloatingBottomBarBlur: Boolean = false,
     paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
     colorSpec: ColorSpecVersion = ColorSpecVersion.SPEC_2021,
@@ -679,7 +657,7 @@ private fun ThemePreviewCardMiuix(
     val screenWidth = configuration.screenWidthDp.toFloat()
     val screenHeight = configuration.screenHeightDp.toFloat()
     val screenRatio = screenWidth / screenHeight
-    val useRail = useNavigationRail(enableFloatingBottomBar)
+    val useRail = useNavigationRail(floatingBottomBar = bottomBarStyle >= 2)
 
     val seedColor = if (keyColor == 0) colorScheme.primary else Color(keyColor)
     val previewStyle = if (keyColor == 0) PaletteStyle.TonalSpot else paletteStyle
@@ -811,7 +789,7 @@ private fun ThemePreviewCardMiuix(
                 content()
             }
 
-            if (!useRail && enableFloatingBottomBar) {
+            if (!useRail && bottomBarStyle >= 2) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -929,14 +907,10 @@ private enum class MiuixLayoutSettingRow {
     NavigationBadge,
     /** 导航转场风格 MiuiX / AOSP。 */
     NavTransitionStyle,
-    /** 标准底栏显示模式（显示底栏且非悬浮底栏时显示）。 */
+    /** 标准底栏显示模式（底栏 Miuix 风格时显示）。 */
     NavigationBarMode,
-    /** 悬浮底栏开关（显示底栏时显示）。 */
-    FloatingBottomBar,
-    /** 悬浮底栏模糊（悬浮底栏开启且 API 33+）。 */
+    /** 底栏风格：底栏Miuix / 底栏MD / 悬浮Miuix / 悬浮MD / 悬浮iOS-like。 */
+    BottomBarStyle,
+    /** 悬浮底栏模糊（悬浮风格且 API 33+）。 */
     FloatingBottomBarBlur,
-    /** 悬浮底栏风格 Original / Glass / iOS-like（悬浮底栏开启时显示）。 */
-    FloatingNavigationBarStyle,
-    /** 悬浮底栏位置 居中/靠左/靠右（悬浮底栏且 Original 风格时显示）。 */
-    FloatingNavigationBarPosition,
 }

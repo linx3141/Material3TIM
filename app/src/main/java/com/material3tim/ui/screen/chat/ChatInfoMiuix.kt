@@ -372,7 +372,7 @@ internal fun ChatInfoMiuix(
                                         modifier = Modifier.padding(end = 6.dp),
                                     )
                                 },
-                                onClick = { navigator.push(Route.ChatFiles(chat.id)) },
+                                onClick = { openPanePage(navigator, Route.ChatFiles(chat.id)) },
                             )
                         }
                     }

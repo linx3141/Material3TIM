@@ -29,7 +29,7 @@ fun ChatNoticeDetailScreen(chatId: String, noticeId: String) {
         loaded = true
     }
 
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatNoticeDetailMiuix(notice = notice, loaded = loaded, onBack = onBack)
         UiMode.Material -> ChatNoticeDetailMaterial(notice = notice, loaded = loaded, onBack = onBack)

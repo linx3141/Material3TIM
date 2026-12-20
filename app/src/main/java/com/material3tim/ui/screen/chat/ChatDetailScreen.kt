@@ -44,6 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -143,11 +148,12 @@ fun ChatDetailScreen(
     }
 
     val resolvedChat = chat
+    val paneOnBack = LocalDetailPaneOnBack.current
     if (resolvedChat == null) {
         ChatDetailPlaceholder(
             loading = loading,
             failed = failed,
-            onBack = { navigator.pop() },
+            onBack = { if (paneOnBack != null) paneOnBack() else navigator.pop() },
             onRetry = { retryTick += 1 },
         )
         return
@@ -351,6 +357,8 @@ private fun ChatDetailContent(
     val context = androidx.compose.ui.platform.LocalContext.current
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
+    // 双栏模式下本页不是独立路由：返回 = 清空选中（pane 回到空态），不 pop 返回栈。
+    val paneOnBack = LocalDetailPaneOnBack.current
     // IME 补丁统一收敛到 ChatImeController（行为基线 v0.5.188），页面只做 attach/clearFocus/通知。
     val imeController = remember { ChatImeController(context) }
     androidx.compose.runtime.SideEffect { imeController.attach(view) }
@@ -360,8 +368,8 @@ private fun ChatDetailContent(
     // 标题返回：清焦点 + 收起 IME 后 pop（系统返回手势由系统先收键盘，不特殊处理）。
     val onBack: () -> Unit = {
         clearInputFocus()
-        imeController.hideIme("title-back")
-        navigator.pop()
+        imeController.hideIme(if (paneOnBack != null) "pane-back" else "title-back")
+        if (paneOnBack != null) paneOnBack() else navigator.pop()
     }
 
     val meName = stringResource(R.string.chat_sender_me)
@@ -378,7 +386,10 @@ private fun ChatDetailContent(
     // 横滑退出/任何 pop：本页不再是返回栈栈顶时立即收键盘（早于 dispose，覆盖横滑 dismiss 过渡动画），
     // 标题返回/系统返回同样经过此路径；再次压栈（如打开聊天信息页）时也会收起键盘，行为符合预期。
     val currentTopRoute = navigator.current()
-    val isTopChatRoute = currentTopRoute is Route.ChatDetail && currentTopRoute.chatId == chatId
+    // 双栏模式下详情常驻 Main 页（不占返回栈），压栈页（聊天信息等）会整页盖住 Main 使 pane 销毁，
+    // 因此 pane 内恒视为「栈顶」，避免组合期误触发 onRouteLeaving 收起输入法。
+    val isTopChatRoute = paneOnBack != null ||
+        (currentTopRoute is Route.ChatDetail && currentTopRoute.chatId == chatId)
     LaunchedEffect(isTopChatRoute) {
         if (!isTopChatRoute) {
             clearInputFocus()
@@ -637,7 +648,7 @@ private fun ChatDetailContent(
         val ids = selectedMessageIds.toList()
         if (ids.isNotEmpty()) {
             onExitSelection()
-            navigator.push(Route.Forward(chat.id, ids, merged = merged))
+            openPanePage(navigator, Route.Forward(chat.id, ids, merged = merged))
         }
     }
 
@@ -668,7 +679,7 @@ private fun ChatDetailContent(
     val onForwardMessage: (ChatMessage) -> Unit = { message ->
         val id = message.chatRecordMsgId
         if (id != 0L) {
-            navigator.push(Route.Forward(chat.id, listOf(id), preview = forwardPreviewOf(message)))
+            openPanePage(navigator, Route.Forward(chat.id, listOf(id), preview = forwardPreviewOf(message)))
         } else {
             android.widget.Toast.makeText(
                 context,
@@ -1232,6 +1243,63 @@ private fun ChatDetailContent(
         }
     }
 
+    // 聊天页外部内容（拖放 / 剪贴板图片）：与相册多选共用「复制→解码→发送/待发」链路。
+    val onExternalContent: (List<Uri>, String?) -> Unit = { uris, text ->
+        when {
+            uris.isNotEmpty() -> scope.launch {
+                var stagedImages = 0
+                uris.forEachIndexed { index, uri ->
+                    val (mime, displayName) = withContext(Dispatchers.IO) {
+                        val type = runCatching { context.contentResolver.getType(uri) }
+                            .getOrNull()
+                            .orEmpty()
+                        type to queryDisplayName(context, uri)
+                    }
+                    when {
+                        mime.startsWith("video/") || isVideoDisplayName(displayName) ->
+                            copyAndSendPickedVideo(uri, index, mime)
+                        mime.startsWith("image/") -> {
+                            copyAndStagePickedImage(uri, "image_${System.nanoTime()}_$index.jpg")
+                            stagedImages++
+                        }
+                        else -> handlePickedFile(uri)
+                    }
+                }
+                // 接收成功提示：图片进待发条（文件/视频直接发，气泡即反馈）。
+                if (stagedImages > 0) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.chat_drop_image_staged, stagedImages),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            !text.isNullOrBlank() -> {
+                // 拖入纯文本：追加进输入框（跨应用拖字、浏览器选中拖入）。
+                composer.onTextChange(composer.text + text)
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_drop_text_filled),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    // 长按工具栏「粘贴」拦截：剪贴板含图片 → 图片进待发条；否则默认文本粘贴。
+    val onClipboardImagePaste: () -> Boolean = {
+        if (!clipboardHasImageDescription(context)) {
+            false
+        } else {
+            val uri = primaryClipImageUri(context)
+            if (uri != null) {
+                scope.launch { copyAndStagePickedImage(uri, "image_clip_${System.nanoTime()}.jpg") }
+                true
+            } else {
+                false
+            }
+        }
+    }
+
     // 附件面板相机项：false=拍照（原流程），true=录像。
     val onCameraAction: (Boolean) -> Unit = { isVideo ->
         if (isVideo) {
@@ -1325,31 +1393,25 @@ private fun ChatDetailContent(
     // 左滑引用：当前正在回复的消息（null 表示普通发送）
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
 
-    val onOpenInfo: () -> Unit = { navigator.push(Route.ChatInfo(chat.id)) }
+    // 宽屏双栏：群信息压入右侧栏（返回回聊天）；窄屏压栈整页。
+    val onOpenInfo: () -> Unit = { openPaneGroupInfo(navigator, chat.id) }
     // 群公告类型 ARK 卡片：进入当前会话的群公告页（不按外部链接打开）。
     val onArkGroupNoticeClick: (ChatMessage) -> Unit = { message ->
-        navigator.push(Route.ChatNotice(message.chatId.ifBlank { chat.id }))
+        openPanePage(navigator, Route.ChatNotice(message.chatId.ifBlank { chat.id }))
     }
     // 点消息头像进入统一「用户资料」页；系统消息/无发送者 uid 的消息不响应。
     // DataLine 设备会话（我的手机/电脑/平板）里消息的 senderUid 可能指向别的设备，
     // 资料页必须按「当前会话的设备类型」显示，否则会出现点我的电脑却显示我的手机。
     val onAvatarClick: (ChatMessage) -> Unit = { message ->
         if (chat.dataLineKind != 0) {
-            navigator.push(
-                Route.ContactDetail(
-                    contactId = "",
-                    chatId = chat.id,
-                    uid = DataLine.uid(chat.dataLineKind),
-                ),
-            )
+            openPaneProfile(navigator, contactId = "", chatId = chat.id, uid = DataLine.uid(chat.dataLineKind))
         } else if (message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()) {
-            navigator.push(
-                Route.ContactDetail(
-                    contactId = "",
-                    chatId = chat.id,
-                    uid = message.senderUid,
-                    uin = message.senderUin,
-                ),
+            openPaneProfile(
+                navigator,
+                contactId = "",
+                chatId = chat.id,
+                uid = message.senderUid,
+                uin = message.senderUin,
             )
         }
     }
@@ -1360,8 +1422,9 @@ private fun ChatDetailContent(
         when {
             message.isMe -> Unit
             chat.dataLineKind != 0 -> Unit
-            chat.isGroup && uid.isNotBlank() -> navigator.push(Route.ChatDetail("tim_1_$uid"))
-            else -> navigator.push(Route.ChatDetail(chat.id))
+            // 宽屏双栏：pane 内点头像直接换右侧栏会话；窄屏压栈整页。
+            chat.isGroup && uid.isNotBlank() -> openChatDetail(navigator, "tim_1_$uid")
+            else -> openChatDetail(navigator, chat.id)
         }
     }
 
@@ -2075,7 +2138,11 @@ private fun ChatDetailContent(
         androidx.compose.runtime.DisposableEffect(chat.id) {
             onDispose {
                 val top = navForScroll.current()
-                val toChild = top is Route.ChatRecord ||
+                // 双栏：pane 里被资料/群信息覆盖时视为「去子页面」，返回时保留滚动位置。
+                val paneStillShowsChat = paneOnBack != null &&
+                    ChatPaneState.backStack.any { it is PaneEntry.Chat && it.chatId == chat.id }
+                val toChild = paneStillShowsChat ||
+                    top is Route.ChatRecord ||
                     top is Route.ChatImage ||
                     top is Route.ChatVideo ||
                     top is Route.Forward ||
@@ -2123,6 +2190,8 @@ private fun ChatDetailContent(
             onAtSender = onAtSender,
             onAddToFavorite = onAddToFavorite,
             onStartVoiceRecord = onStartVoiceRecord,
+            onExternalContent = onExternalContent,
+            onClipboardImagePaste = onClipboardImagePaste,
             initialMessagesLoaded = initialMessagesLoaded,
             replyTarget = replyTarget,
             onReplyRequest = { replyTarget = it },
@@ -2188,6 +2257,8 @@ private fun ChatDetailContent(
             onAtSender = onAtSender,
             onAddToFavorite = onAddToFavorite,
             onStartVoiceRecord = onStartVoiceRecord,
+            onExternalContent = onExternalContent,
+            onClipboardImagePaste = onClipboardImagePaste,
             initialMessagesLoaded = initialMessagesLoaded,
             replyTarget = replyTarget,
             onReplyRequest = { replyTarget = it },
@@ -2668,6 +2739,126 @@ private fun decodeImageSize(file: File): Pair<Int, Int> = runCatching {
     BitmapFactory.decodeFile(file.absolutePath, options)
     options.outWidth to options.outHeight
 }.getOrDefault(0 to 0)
+
+// ─────────────── 输入区外部内容：拖放 & 剪贴板图片粘贴 ───────────────
+
+/**
+ * 聊天页拖放目标：**无条件声明可接收**——厂商框架（荣耀 HnContentReg 等）要求拖入区有
+ * 接收者才放行跨应用拖拽，且部分厂商拖拽 DRAG_STARTED 时不带 ClipData，不能拿它当门槛。
+ * [onHoverChanged]：拖影进入/离开页面（输入框变色提示「可放到这」）。
+ * 全事件日志（tag Material3Tim，前缀 chat-drop:），用于定位拖拽事件是否到达本页。
+ */
+@Composable
+internal fun chatMediaDropModifier(
+    onExternalContent: (List<Uri>, String?) -> Unit,
+    onHoverChanged: (Boolean) -> Unit = {},
+): Modifier {
+    // onDrop 等是普通回调，Activity 需在组合期捕获。
+    val activity = LocalContext.current as? android.app.Activity
+    val target = remember {
+        object : DragAndDropTarget {
+            override fun onStarted(event: DragAndDropEvent) {
+                Log.d("Material3Tim", "chat-drop: started ${clipInfoSafe(event)}")
+            }
+
+            override fun onEntered(event: DragAndDropEvent) {
+                Log.d("Material3Tim", "chat-drop: entered")
+                onHoverChanged(true)
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                Log.d("Material3Tim", "chat-drop: exited")
+                onHoverChanged(false)
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                Log.d("Material3Tim", "chat-drop: ended")
+                onHoverChanged(false)
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                val dragEvent = event.toAndroidDragEvent()
+                val clip = dragEvent?.clipData
+                Log.d("Material3Tim", "chat-drop: drop ${clipInfoSafe(event)}")
+                if (clip == null) return false
+                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+                val text = (0 until clip.itemCount)
+                    .map { clip.getItemAt(it).coerceToText(null) }
+                    .firstOrNull { !it.isNullOrBlank() }
+                    ?.toString()
+                if (uris.isEmpty() && text == null) return false
+                // 跨应用拖入的 URI 要显式申请读权限，复制到缓存才读得出来。
+                if (uris.isNotEmpty()) {
+                    activity?.let { runCatching { it.requestDragAndDropPermissions(dragEvent) } }
+                }
+                onExternalContent(uris, text)
+                return true
+            }
+        }
+    }
+    return Modifier.dragAndDropTarget(
+        shouldStartDragAndDrop = { event ->
+            Log.d("Material3Tim", "chat-drop: shouldStart ${clipInfoSafe(event)}")
+            true
+        },
+        target = target,
+    )
+}
+
+private fun clipInfoSafe(event: DragAndDropEvent): String {
+    val clip = runCatching { event.toAndroidDragEvent()?.clipData }.getOrNull() ?: return "clip=null"
+    val desc = clip.description
+    val mimes = (0 until desc.mimeTypeCount).joinToString { desc.getMimeType(it) }
+    return "items=${clip.itemCount} mime=[$mimes] firstUri=${clip.getItemAt(0)?.uri}"
+}
+
+/** 剪贴板是否含图片：只读 primaryClipDescription，不触发系统「已粘贴」提示。 */
+private fun clipboardHasImageDescription(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(android.content.ClipboardManager::class.java) ?: return false
+    cm.primaryClipDescription?.hasMimeType("image/*") == true
+}.getOrDefault(false)
+
+/** 读剪贴板里的第一个图片 Uri（用户点「粘贴」时才读，此时读剪贴板是用户意图）。 */
+private fun primaryClipImageUri(context: Context): Uri? {
+    val cm = context.getSystemService(android.content.ClipboardManager::class.java) ?: return null
+    val clip = runCatching { cm.primaryClip }.getOrNull() ?: return null
+    return (0 until clip.itemCount)
+        .map { clip.getItemAt(it) }
+        .firstOrNull { it.uri != null }
+        ?.uri
+}
+
+/**
+ * 长按工具栏的图片粘贴拦截：剪贴板含图片时「粘贴」= 图片进待发条（[onPasteImage] 返回
+ * true 表示已消费），否则回落默认文本粘贴（富文本自动降级纯文本）。value 版
+ * BasicTextField 不支持 contentReceiver，就地图片粘贴经此实现。
+ */
+internal class ImagePasteTextToolbar(
+    private val delegate: androidx.compose.ui.platform.TextToolbar,
+    private val onPasteImage: () -> Boolean,
+) : androidx.compose.ui.platform.TextToolbar {
+    override fun showMenu(
+        rect: androidx.compose.ui.geometry.Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        val paste = if (onPasteRequested == null) {
+            null
+        } else {
+            {
+                if (!onPasteImage()) onPasteRequested()
+            }
+        }
+        delegate.showMenu(rect, onCopyRequested, paste, onCutRequested, onSelectAllRequested)
+    }
+
+    override fun hide() = delegate.hide()
+
+    override val status: androidx.compose.ui.platform.TextToolbarStatus
+        get() = delegate.status
+}
 
 internal fun formatMediaSize(bytes: Long): String = when {
     bytes <= 0L -> ""

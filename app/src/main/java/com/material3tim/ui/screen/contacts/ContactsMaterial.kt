@@ -57,6 +57,8 @@ import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.statustag.StatusTag
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.chat.openPaneProfile
+import com.material3tim.ui.screen.chat.openPanePage
 
 private data class ContactQuickEntry(
     val titleRes: Int,
@@ -151,7 +153,7 @@ fun ContactsPagerMaterial(
                                 SegmentedItem(index = index, count = searchResults.size) {
                                     ContactListRowMaterial(contact = contact) {
                                         closeSearch()
-                                        navigator.push(Route.ContactDetail(contact.id))
+                                        openPaneProfile(navigator, contactId = contact.id)
                                     }
                                 }
                             }
@@ -176,10 +178,10 @@ fun ContactsPagerMaterial(
             ),
         ) {
             item(key = "special_entries") {
-                ContactsSpecialSectionMaterial(onClick = { route -> navigator.push(route) })
+                ContactsSpecialSectionMaterial(onClick = { route -> openPanePage(navigator, route) })
             }
             item(key = "quick_entries") {
-                ContactsQuickEntriesMaterial(onClick = { route -> navigator.push(route) })
+                ContactsQuickEntriesMaterial(onClick = { route -> openPanePage(navigator, route) })
             }
             groups.forEach { (letter, contacts) ->
                 item(key = "letter_$letter") {
@@ -189,7 +191,7 @@ fun ContactsPagerMaterial(
                     SegmentedItem(index = index, count = contacts.size) {
                         ContactListRowMaterial(
                             contact = contact,
-                            onClick = { navigator.push(Route.ContactDetail(contact.id)) },
+                            onClick = { openPaneProfile(navigator, contactId = contact.id) },
                         )
                     }
                 }

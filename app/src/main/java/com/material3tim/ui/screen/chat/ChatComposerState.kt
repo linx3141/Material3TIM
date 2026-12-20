@@ -1,5 +1,6 @@
 package com.material3tim.ui.screen.chat
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -8,7 +9,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import com.material3tim.data.model.PendingImage
 import com.material3tim.data.source.AtTarget
 
@@ -27,19 +27,64 @@ internal enum class ChatPanel {
  */
 @Stable
 internal class ChatComposerState(
-    text: String = "",
+    /** state 版文本框（BasicTextField(state=...)）：@ 插入按当前光标位置进行。 */
+    val textFieldState: TextFieldState,
     panel: ChatPanel = ChatPanel.None,
     pendingImages: List<PendingImage> = emptyList(),
 ) {
-    /** 输入框值（含光标/选区）：@ 插入按当前光标位置进行。 */
-    var textValue: TextFieldValue by mutableStateOf(TextFieldValue(text))
-        private set
-
     val text: String
-        get() = textValue.text
+        get() = textFieldState.text.toString()
+
+    /** 程序写入（表情/@插入/清空/拖入文本）标记：观察者据此跳过 @ 面板逻辑，等价旧版不走 onValueChange。 */
+    private var programmaticEdit = false
+
+    /** 上次观察到的文本长度：判断「本次输入让文本变长」用。 */
+    private var lastObservedLength = text.length
 
     private fun setText(newText: String, cursor: Int = newText.length) {
-        textValue = TextFieldValue(newText, TextRange(cursor.coerceIn(0, newText.length)))
+        programmaticEdit = true
+        val clamped = cursor.coerceIn(0, newText.length)
+        textFieldState.edit {
+            replace(0, length, newText)
+            selection = TextRange(clamped)
+        }
+    }
+
+    /**
+     * state 版文本框没有 onValueChange：输入栏用 snapshotFlow 观察 state.text 后调用本方法。
+     * 群聊里用户输入以「@」结尾时打开成员选择面板，删除「@」/离开群聊时收起；
+     * 手动清空输入文字时一并清空已选的 @ 目标。
+     * 返回 true = 本次输入刚唤起 @ 面板（输入栏需收键盘 + 清焦点）。
+     */
+    fun onUserTextObserved(newText: String, isGroup: Boolean): Boolean {
+        val oldLength = lastObservedLength
+        lastObservedLength = newText.length
+        if (programmaticEdit) {
+            programmaticEdit = false
+            return false
+        }
+        if (!isGroup) {
+            atPickerOpen = false
+            return false
+        }
+        // 部分输入法（含 adb input）会把 @ 转成全角 ＠，两种都识别。
+        val endsAt = newText.endsWith("@") || newText.endsWith("＠")
+        // 只要本次输入让文本变长且以 @ 结尾就打开（关闭 Sheet 后文本里残留 @ 时，
+        // 再输入一个 @ 也要能重新唤起，而不是必须删光重输）。
+        val typedAt = endsAt && newText.length > oldLength
+        if (typedAt) {
+            atPickerOpen = true
+            // 键盘可见时表情/附件面板不应同时占位。
+            panel = ChatPanel.None
+            return true
+        }
+        if (atPickerOpen && !endsAt) {
+            atPickerOpen = false
+        }
+        if (newText.isBlank() && atTargets.isNotEmpty()) {
+            atTargets = emptyList()
+        }
+        return false
     }
 
     var panel: ChatPanel by mutableStateOf(panel)
@@ -77,42 +122,13 @@ internal class ChatComposerState(
     }
 
     /**
-     * 输入框内容变化（含光标）：群聊里输入以「@」结尾时打开成员选择面板，删除「@」/离开群聊时收起。
-     * 手动清空输入文字时一并清空已选的 @ 目标，避免发出"空文本带 @"。
-     */
-    fun onValueChange(value: TextFieldValue, isGroup: Boolean) {
-        val oldValue = textValue.text
-        val newValue = value.text
-        textValue = value
-        if (!isGroup) {
-            atPickerOpen = false
-            return
-        }
-        // 部分输入法（含 adb input）会把 @ 转成全角 ＠，两种都识别。
-        val endsAt = newValue.endsWith("@") || newValue.endsWith("＠")
-        // 只要本次输入让文本变长且以 @ 结尾就打开（关闭 Sheet 后文本里残留 @ 时，
-        // 再输入一个 @ 也要能重新唤起，而不是必须删光重输）。
-        val typedAt = endsAt && newValue.length > oldValue.length
-        if (typedAt) {
-            atPickerOpen = true
-            // 键盘可见时表情/附件面板不应同时占位。
-            panel = ChatPanel.None
-        } else if (atPickerOpen && !endsAt) {
-            atPickerOpen = false
-        }
-        if (newValue.isBlank() && atTargets.isNotEmpty()) {
-            atTargets = emptyList()
-        }
-    }
-
-    /**
      * 选择 @ 目标：把输入框末尾的「@」替换成「@昵称 」（没有末尾 @ 则直接追加），
      * 记录到 [atTargets]，并收起面板。
      */
     fun selectAt(target: AtTarget) {
         val insertion = target.display + " "
         val current = text
-        val cursor = textValue.selection.end.coerceIn(0, current.length)
+        val cursor = textFieldState.selection.end.coerceIn(0, current.length)
         val endsWithAt = cursor == current.length &&
             (current.endsWith("@") || current.endsWith("＠"))
         if (endsWithAt) {
@@ -136,7 +152,7 @@ internal class ChatComposerState(
         if (targets.isEmpty()) return
         val insertion = targets.joinToString(separator = "") { it.display + " " }
         val current = text
-        val cursor = textValue.selection.end.coerceIn(0, current.length)
+        val cursor = textFieldState.selection.end.coerceIn(0, current.length)
         val endsWithAt = cursor == current.length &&
             (current.endsWith("@") || current.endsWith("＠"))
         if (endsWithAt) {
@@ -178,7 +194,7 @@ internal class ChatComposerState(
 
     fun appendEmoji(emoji: String) {
         val current = text
-        val cursor = textValue.selection.end.coerceIn(0, current.length)
+        val cursor = textFieldState.selection.end.coerceIn(0, current.length)
         setText(
             current.substring(0, cursor) + emoji + current.substring(cursor),
             cursor + emoji.length,
@@ -206,7 +222,7 @@ internal class ChatComposerState(
 
 @Composable
 internal fun rememberChatComposerState(): ChatComposerState = rememberSaveable(saver = ChatComposerStateSaver) {
-    ChatComposerState()
+    ChatComposerState(TextFieldState())
 }
 
 private val ChatComposerStateSaver = listSaver<ChatComposerState, String>(
@@ -232,7 +248,7 @@ private val ChatComposerStateSaver = listSaver<ChatComposerState, String>(
                 )
             }
         ChatComposerState(
-            text = values.getOrElse(0) { "" },
+            textFieldState = TextFieldState(values.getOrElse(0) { "" }),
             panel = runCatching { ChatPanel.valueOf(values.getOrElse(1) { ChatPanel.None.name }) }
                 .getOrDefault(ChatPanel.None),
             pendingImages = pending,

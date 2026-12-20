@@ -41,6 +41,7 @@
     <string name="group_assistant_empty">暂无群助手消息</string>
     <string name="chat_search_hint">搜索聊天</string>
     <string name="chat_empty">暂无聊天</string>
+    <string name="chat_pane_empty">选择一个会话开始聊天</string>
     <string name="chat_group">群聊</string>
     <string name="chat_draft_prefix">[草稿]</string>
     <string name="chat_muted">消息免打扰</string>
@@ -117,8 +118,12 @@
     <string name="settings_nav_transition_style_aosp">AOSP</string>
     <string name="settings_show_navigation_bar">显示底栏</string>
     <string name="settings_show_navigation_bar_summary">在页面底部显示导航栏</string>
-    <string name="settings_floating_bottom_bar">悬浮底栏</string>
-    <string name="settings_floating_bottom_bar_summary">使用 Apple 风格的悬浮底栏</string>
+    <string name="settings_bottom_bar_style">底栏风格</string>
+    <string name="settings_bottom_bar_style_miuix">底栏 Miuix</string>
+    <string name="settings_bottom_bar_style_material">底栏 MD</string>
+    <string name="settings_bottom_bar_style_floating_miuix">悬浮 Miuix</string>
+    <string name="settings_bottom_bar_style_floating_material">悬浮 MD</string>
+    <string name="settings_bottom_bar_style_floating_ios_like">悬浮 iOS-like</string>
     <string name="settings_floating_bottom_bar_blur">悬浮底栏模糊</string>
     <string name="settings_floating_bottom_bar_blur_summary">为悬浮底栏启用实时模糊与折射效果</string>
     <!-- 底栏分组：导航栏模式 / 悬浮底栏风格 / 位置（对齐 miuix example 设置页） -->
@@ -126,14 +131,8 @@
     <string name="settings_navigation_bar_mode_icon_text">图标+文本</string>
     <string name="settings_navigation_bar_mode_icon_only">仅图标</string>
     <string name="settings_navigation_bar_mode_selected_label">选中项显示文本</string>
-    <string name="settings_floating_navigation_bar_style">悬浮底栏风格</string>
-    <string name="settings_floating_navigation_bar_style_original">Original</string>
-    <string name="settings_floating_navigation_bar_style_glass">Glass</string>
-    <string name="settings_floating_navigation_bar_style_ios_like">iOS-like</string>
-    <string name="settings_floating_navigation_bar_position">悬浮底栏位置</string>
-    <string name="settings_floating_navigation_bar_position_center">居中</string>
-    <string name="settings_floating_navigation_bar_position_start">靠左</string>
-    <string name="settings_floating_navigation_bar_position_end">靠右</string>
+    <string name="settings_top_bar_style_original">Original</string>
+    <string name="settings_top_bar_style_glass">Glass</string>
     <string name="settings_group_appearance">外观</string>
     <string name="settings_group_experimental">实验性功能</string>
     <string name="settings_group_about">其他</string>

@@ -23,6 +23,8 @@
     <string name="chat_load_older_complete">已加载更早消息</string>
     <string name="chat_load_older_empty">没有更早的消息了</string>
     <string name="chat_attach_send_failed">发送失败，请重试</string>
+    <string name="chat_drop_image_staged">已加入 %1$d 张图片待发送</string>
+    <string name="chat_drop_text_filled">文本已填入输入框</string>
 
     <!-- 聊天详情占位页 -->
     <string name="chat_input_hint">输入消息…</string>

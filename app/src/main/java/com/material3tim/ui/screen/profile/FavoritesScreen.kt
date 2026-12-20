@@ -14,6 +14,7 @@ import com.material3tim.data.model.FavoriteType
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.screen.chat.rememberPaneBack
 
 /**
  * 「我的收藏」页：按 [LocalUiMode] 分发 Material / Miuix 两种界面风格。
@@ -22,8 +23,8 @@ import com.material3tim.ui.navigation3.LocalNavigator
 fun FavoritesScreen() {
     val navigator = LocalNavigator.current
     when (LocalUiMode.current) {
-        UiMode.Miuix -> FavoritesMiuix(onBack = { navigator.pop() })
-        UiMode.Material -> FavoritesMaterial(onBack = { navigator.pop() })
+        UiMode.Miuix -> FavoritesMiuix(onBack = rememberPaneBack { navigator.pop() })
+        UiMode.Material -> FavoritesMaterial(onBack = rememberPaneBack { navigator.pop() })
     }
 }
 

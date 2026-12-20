@@ -20,6 +20,7 @@ import com.material3tim.data.repository.ContentRepository
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.screen.chat.rememberPaneBack
 
 /**
  * 服务页。根据 [LocalUiMode] 分发到 Material / Miuix 两套实现。
@@ -28,7 +29,7 @@ import com.material3tim.ui.navigation3.LocalNavigator
 @Composable
 fun ServicesScreen() {
     val navigator = LocalNavigator.current
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     when (LocalUiMode.current) {
         UiMode.Material -> ServicesMaterial(onBack = onBack)
         UiMode.Miuix -> ServicesMiuix(onBack = onBack)

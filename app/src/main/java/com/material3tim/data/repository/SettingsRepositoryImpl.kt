@@ -12,6 +12,9 @@ private const val SETTINGS_PREFS = "settings"
 /** 首页是否显示「频道」入口卡片（设置页开关 / ChatViewModel 监听）。 */
 internal const val KEY_SHOW_CHANNEL_ON_HOME = "show_channel_on_home"
 
+/** 底栏风格（0=底栏Miuix，1=底栏MD，2=悬浮Miuix，3=悬浮MD，4=悬浮iOS-like）。 */
+internal const val KEY_BOTTOM_BAR_STYLE = "bottom_bar_style"
+
 class SettingsRepositoryImpl : SettingsRepository {
 
     private val prefs by lazy {
@@ -59,17 +62,30 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getBoolean("enable_blur", false)
         set(value) = prefs.edit { putBoolean("enable_blur", value) }
 
-    override var enableFloatingBottomBar: Boolean
-        get() = prefs.getBoolean("enable_floating_bottom_bar", false)
-        set(value) = prefs.edit { putBoolean("enable_floating_bottom_bar", value) }
+    override var bottomBarStyle: Int
+        get() {
+            // 一次性迁移：旧「悬浮底栏开关 + 悬浮风格 / Launcher 工具条开关」→ 统一风格值。
+            if (!prefs.contains(KEY_BOTTOM_BAR_STYLE)) {
+                val migrated = when {
+                    prefs.getBoolean("enable_launcher_floating_toolbar", false) -> 3
+                    prefs.getBoolean("enable_floating_bottom_bar", false) ->
+                        when (prefs.getInt("floating_navigation_bar_style", 1).coerceIn(0, 2)) {
+                            2 -> 4
+                            else -> 2
+                        }
+                    prefs.getString("ui_mode", UiMode.DEFAULT_VALUE) == UiMode.Miuix.value -> 0
+                    else -> 1
+                }
+                prefs.edit { putInt(KEY_BOTTOM_BAR_STYLE, migrated) }
+                return migrated
+            }
+            return prefs.getInt(KEY_BOTTOM_BAR_STYLE, 1).coerceIn(0, 4)
+        }
+        set(value) = prefs.edit { putInt(KEY_BOTTOM_BAR_STYLE, value.coerceIn(0, 4)) }
 
     override var enableFloatingBottomBarBlur: Boolean
         get() = prefs.getBoolean("enable_floating_bottom_bar_blur", false)
         set(value) = prefs.edit { putBoolean("enable_floating_bottom_bar_blur", value) }
-
-    override var enableLauncherFloatingToolbar: Boolean
-        get() = prefs.getBoolean("enable_launcher_floating_toolbar", false)
-        set(value) = prefs.edit { putBoolean("enable_launcher_floating_toolbar", value) }
 
     override var enableNavigationBadge: Boolean
         get() = prefs.getBoolean("enable_navigation_badge", true)
@@ -115,14 +131,6 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getInt("navigation_bar_mode", 0)
         set(value) = prefs.edit { putInt("navigation_bar_mode", value.coerceIn(0, 2)) }
 
-    override var floatingNavigationBarStyle: Int
-        get() = prefs.getInt("floating_navigation_bar_style", 1)
-        set(value) = prefs.edit { putInt("floating_navigation_bar_style", value.coerceIn(0, 2)) }
-
-    override var floatingNavigationBarPosition: Int
-        get() = prefs.getInt("floating_navigation_bar_position", 0)
-        set(value) = prefs.edit { putInt("floating_navigation_bar_position", value.coerceIn(0, 2)) }
-
     override var navTransitionStyle: Int
         get() = prefs.getInt("nav_transition_style", 0)
         set(value) = prefs.edit { putInt("nav_transition_style", value.coerceIn(0, 1)) }
@@ -130,6 +138,10 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var navigationRailExpanded: Boolean
         get() = prefs.getBoolean("nav_rail_expanded", false)
         set(value) = prefs.edit { putBoolean("nav_rail_expanded", value) }
+
+    override var splitPaneListWidthDp: Float
+        get() = prefs.getFloat("split_pane_list_width", 0f)
+        set(value) = prefs.edit { putFloat("split_pane_list_width", value.coerceIn(0f, 720f)) }
 
     override var pageScale: Float
         get() = prefs.getFloat("page_scale", 1.0f)
@@ -144,16 +156,13 @@ val UI_SETTINGS_KEYS = setOf(
     "color_spec",
     "page_scale",
     "enable_blur",
-    "enable_floating_bottom_bar",
+    "bottom_bar_style",
     "enable_floating_bottom_bar_blur",
-    "enable_launcher_floating_toolbar",
     "enable_navigation_badge",
     "show_top_app_bar",
     "top_app_bar_style",
     "show_navigation_bar",
     "navigation_bar_mode",
-    "floating_navigation_bar_style",
-    "floating_navigation_bar_position",
     "enable_swipe_dismiss",
     "pager_interception_mode",
     "nav_transition_style",
