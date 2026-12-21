@@ -57,6 +57,7 @@ import com.material3tim.ui.component.material.SegmentedListItem
 import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
 import com.material3tim.ui.navigation3.Navigator
+import com.material3tim.ui.screen.chat.openPanePage
 import com.material3tim.ui.navigation3.Route
 
 @Composable
@@ -99,7 +100,7 @@ fun ProfileMaterial(
             // 与消息/联系人页一致：内容紧跟顶栏（此前多 4dp 间距，导致「我的」首卡离标题稍远）。
             ProfileHeaderMaterial(
                 profile = profile,
-                onEditClick = { navigator.push(Route.EditProfile) },
+                onEditClick = { openPanePage(navigator, Route.EditProfile) },
             )
             SegmentedColumn(
                 content = listOf(
@@ -107,28 +108,28 @@ fun ProfileMaterial(
                         ProfileEntryMaterial(
                             icon = Icons.Filled.Star,
                             title = stringResource(R.string.profile_favorites),
-                            onClick = { navigator.push(Route.Favorites) },
+                            onClick = { openPanePage(navigator, Route.Favorites) },
                         )
                     },
                     {
                         ProfileEntryMaterial(
                             icon = Icons.Filled.Folder,
                             title = stringResource(R.string.profile_files),
-                            onClick = { navigator.push(Route.Files) },
+                            onClick = { openPanePage(navigator, Route.Files) },
                         )
                     },
                     {
                         ProfileEntryMaterial(
                             icon = Icons.Filled.AccountBalanceWallet,
                             title = stringResource(R.string.profile_wallet),
-                            onClick = { navigator.push(Route.Wallet) },
+                            onClick = { openPanePage(navigator, Route.Wallet) },
                         )
                     },
                     {
                         ProfileEntryMaterial(
                             icon = Icons.Filled.Apps,
                             title = stringResource(R.string.profile_services),
-                            onClick = { navigator.push(Route.Services) },
+                            onClick = { openPanePage(navigator, Route.Services) },
                         )
                     },
                 )

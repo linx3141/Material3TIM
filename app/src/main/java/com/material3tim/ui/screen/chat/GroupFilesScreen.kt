@@ -559,10 +559,10 @@ fun GroupFilesScreen(
         state.start()
     }
     // 每个文件夹是独立页面：返回/上滑直接 pop 回上一级（根目录再 pop 回聊天页）。
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     val onOpenFolder: (GroupFileEntry) -> Unit = { entry ->
         if (entry.isFolder) {
-            navigator.push(Route.ChatFiles(chatId, entry.folderId, entry.name))
+            openPanePage(navigator, Route.ChatFiles(chatId, entry.folderId, entry.name))
         }
     }
     val onPickUpload: () -> Unit = {

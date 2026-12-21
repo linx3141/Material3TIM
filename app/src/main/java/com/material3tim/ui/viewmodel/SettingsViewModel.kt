@@ -42,9 +42,8 @@ class SettingsViewModel(
                     enableSwipeDismiss = repo.enableSwipeDismiss,
                     pagerInterceptionMode = repo.pagerInterceptionMode,
                     enableBlur = repo.enableBlur,
-                    enableFloatingBottomBar = repo.enableFloatingBottomBar,
+                    bottomBarStyle = repo.bottomBarStyle,
                     enableFloatingBottomBarBlur = repo.enableFloatingBottomBarBlur,
-                    enableLauncherFloatingToolbar = repo.enableLauncherFloatingToolbar,
                     enableNavigationBadge = repo.enableNavigationBadge,
                     enableDoubleTapPlusOne = repo.enableDoubleTapPlusOne,
                     showChatTopBarAvatar = repo.showChatTopBarAvatar,
@@ -55,8 +54,6 @@ class SettingsViewModel(
                     topAppBarStyle = repo.topAppBarStyle,
                     showNavigationBar = repo.showNavigationBar,
                     navigationBarMode = repo.navigationBarMode,
-                    floatingNavigationBarStyle = repo.floatingNavigationBarStyle,
-                    floatingNavigationBarPosition = repo.floatingNavigationBarPosition,
                     pageScale = repo.pageScale,
                     navTransitionStyle = repo.navTransitionStyle,
                 )
@@ -196,14 +193,10 @@ class SettingsViewModel(
         _uiState.update { it.copy(enableBlur = enabled) }
     }
 
-    fun setEnableLauncherFloatingToolbar(enabled: Boolean) {
-        repo.enableLauncherFloatingToolbar = enabled
-        _uiState.update { it.copy(enableLauncherFloatingToolbar = enabled) }
-    }
-
-    fun setEnableFloatingBottomBar(enabled: Boolean) {
-        repo.enableFloatingBottomBar = enabled
-        _uiState.update { it.copy(enableFloatingBottomBar = enabled) }
+    fun setBottomBarStyle(style: Int) {
+        val value = style.coerceIn(0, 4)
+        repo.bottomBarStyle = value
+        _uiState.update { it.copy(bottomBarStyle = value) }
     }
 
     fun setEnableFloatingBottomBarBlur(enabled: Boolean) {
@@ -242,18 +235,6 @@ class SettingsViewModel(
         val value = mode.coerceIn(0, 2)
         repo.navigationBarMode = value
         _uiState.update { it.copy(navigationBarMode = value) }
-    }
-
-    fun setFloatingNavigationBarStyle(style: Int) {
-        val value = style.coerceIn(0, 2)
-        repo.floatingNavigationBarStyle = value
-        _uiState.update { it.copy(floatingNavigationBarStyle = value) }
-    }
-
-    fun setFloatingNavigationBarPosition(position: Int) {
-        val value = position.coerceIn(0, 2)
-        repo.floatingNavigationBarPosition = value
-        _uiState.update { it.copy(floatingNavigationBarPosition = value) }
     }
 
     fun setPageScale(scale: Float) {

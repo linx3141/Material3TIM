@@ -305,12 +305,19 @@ fun ColorPaletteScreenMaterial(
                             )
                         },
                         {
-                            SegmentedSwitchItem(
+                            // 底栏风格与 UI 模式解耦：M3E 也能选 Miuix / iOS-like 底栏。
+                            SegmentedDropdownItem(
                                 icon = Icons.Rounded.ViewCarousel,
-                                title = stringResource(id = R.string.settings_launcher_floating_toolbar),
-                                summary = stringResource(id = R.string.settings_launcher_floating_toolbar_summary),
-                                checked = uiState.enableLauncherFloatingToolbar,
-                                onCheckedChange = actions.onSetEnableLauncherFloatingToolbar,
+                                title = stringResource(R.string.settings_bottom_bar_style),
+                                items = listOf(
+                                    stringResource(R.string.settings_bottom_bar_style_miuix),
+                                    stringResource(R.string.settings_bottom_bar_style_material),
+                                    stringResource(R.string.settings_bottom_bar_style_floating_miuix),
+                                    stringResource(R.string.settings_bottom_bar_style_floating_material),
+                                    stringResource(R.string.settings_bottom_bar_style_floating_ios_like),
+                                ),
+                                selectedIndex = uiState.bottomBarStyle.coerceIn(0, 4),
+                                onItemSelected = { index -> actions.onSetBottomBarStyle(index) },
                             )
                         }
                     )
@@ -452,7 +459,7 @@ private fun ThemePreviewCard(
     val screenWidth = configuration.screenWidthDp.toFloat()
     val screenHeight = configuration.screenHeightDp.toFloat()
     val screenRatio = screenWidth / screenHeight
-    val useRail = useNavigationRail(enableFloatingBottomBar = false)
+    val useRail = useNavigationRail(floatingBottomBar = false)
 
     val colorScheme = rememberM3TimColorScheme(
         seedColor = if (keyColor == 0) Color.Unspecified else Color(keyColor),

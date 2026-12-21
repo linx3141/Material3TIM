@@ -41,6 +41,7 @@ import com.material3tim.data.source.LiveEvents
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.navigation3.Route
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -150,7 +151,8 @@ fun ChatInfoScreen(chatId: String) {
             }
         }
     }
-    val onBack: () -> Unit = { navigator.pop() }
+    // 双栏 pane 内渲染时返回 = 弹出 pane 栈；整页模式保持 pop。
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
 
     val current = data
     if (current == null) {
@@ -164,19 +166,21 @@ fun ChatInfoScreen(chatId: String) {
     }
 
     val onViewAllMembers: () -> Unit = {
-        navigator.push(com.material3tim.ui.navigation3.Route.ChatMembers(chatId))
+        openPanePage(navigator, Route.ChatMembers(chatId))
     }
     val onOpenNotice: () -> Unit = {
-        navigator.push(com.material3tim.ui.navigation3.Route.ChatNotice(chatId))
+        openPanePage(navigator, Route.ChatNotice(chatId))
     }
     // 「查找聊天记录」：跳转到新搜索页；独立 App（无 chatSettingSource）在搜索页里提示仅宿主可用。
     val onSearchHistory: () -> Unit = {
-        navigator.push(com.material3tim.ui.navigation3.Route.ChatSearch(chatId))
+        openPanePage(navigator, Route.ChatSearch(chatId))
     }
     // 群管理操作成功后刷新资料/成员角色；退群/解散成功后回到会话列表。
     val onRefresh: () -> Unit = { refreshTick += 1 }
     val onExit: () -> Unit = {
-        navigator.popUntil { route -> route is com.material3tim.ui.navigation3.Route.Main }
+        // 双栏时右栏展示的就是这个会话，退群/解散后一并清掉。
+        ChatPaneState.clear()
+        navigator.popUntil { route -> route is Route.Main }
     }
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatInfoMiuix(

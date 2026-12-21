@@ -48,6 +48,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -99,11 +100,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.filled.Call
@@ -196,6 +202,7 @@ import com.material3tim.ui.component.SystemFaceAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
 import com.material3tim.ui.component.ime.rememberKeyboardHeightDp
+import com.material3tim.ui.component.ime.rememberSmoothedImeHeightPx
 import com.material3tim.ui.component.ime.serverImeHeightPx
 import com.material3tim.ui.component.ime.ImeInsetDragController
 import com.material3tim.ui.component.ime.imeDragGestures
@@ -318,6 +325,10 @@ internal fun ChatDetailMiuix(
     hasMoreOlder: Boolean = true,
     onAttachAction: (ChatAttachAction) -> Unit = {},
     onCameraAction: (Boolean) -> Unit = {},
+    /** 页面拖放：外部应用拖入的 Uri（图片/视频/文件）或纯文本，由 ChatDetailScreen 分流。 */
+    onExternalContent: (List<android.net.Uri>, String?) -> Unit = { _, _ -> },
+    /** 长按粘贴拦截：剪贴板含图片时「粘贴」= 图片进待发条；返回 false 走默认文本粘贴。 */
+    onClipboardImagePaste: () -> Boolean = { false },
     onSendCustomEmoji: (CustomEmoji) -> Unit = {},
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { _, _ -> },
     onSendSuperEmoji: (SuperEmojiItem) -> Unit = {},
@@ -367,6 +378,8 @@ internal fun ChatDetailMiuix(
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     var composerBarHeightPx by remember { mutableIntStateOf(0) }
+    // 拖放悬停：拖影进入页面时输入框高亮（「可放到这」状态）。
+    var mediaDragHover by remember { mutableStateOf(false) }
     // 实测玻璃顶栏高度：PullToRefresh 的 header 必须画在顶栏下方，否则会被顶栏/内容背景覆盖。
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     // 引用条高度：显示时浮动按钮整体上移，避免挡住引用内容。
@@ -590,29 +603,8 @@ internal fun ChatDetailMiuix(
             }
     }
     val composerView = LocalView.current
-    val imeInsetPx: () -> Int = {
-        val raw = currentImePx()
-        // 冲顶上界（静态，无动画）：服务端 frame（WM 推送那一刻就带着缩窗后的真实
-        // 键盘顶，动画值要等动画结束才看到）优先；反射拿不到时用差分学到的稳态兜底。
-        val serverPx = serverImeHeightPx(composerView)
-        val bound = if (serverPx > 0) serverPx else imeSettlePx
-        val clamped = if (bound > 0 && raw > bound) bound else raw
-        // 键盘位冻结（静态，无动画）：面板从键盘切来后 raw 未追上前，输入区钉在快照
-        //——insets 迟到/爬升都不会把输入区拽下去；raw 追上即自然接管。
-        if (panelImeSnapshotPx > 0 && clamped < panelImeSnapshotPx) panelImeSnapshotPx else clamped
-    }
-    // 「键盘位」占位高度——唯一的位置真源：键盘 insets（面板期间=快照）/ 面板实测高 / 安全区，取最大。
-    // 列表视口底、输入区底、FAB 都只认它：三态互换天然连续，永远不会把两个占位相加。
-    // 预见性返回进行中：面板槽高已随手势收缩，占位只认它（同 M3E：冻结快照
-    // 是给面板↔键盘互换用的，手势是把面板送走）。
-    // 面板预见性返回进度（0=就位，1=完全拖出）：手势逐帧 snap（跟手）；
-    // ChatComposerPanel 用它驱动面板槽高（复用键盘位机制），occupant/麦克风同步跟随。
-    val panelBackProgress = remember { Animatable(0f) }
-    val occupantPx: () -> Int = {
-        val ime = if (panelBackProgress.value > 0f) 0 else imeInsetPx()
-        maxOf(ime, panelHeightPx, navBottomPx)
-    }
-    // 手指驱动的键盘上拉/收起（输入栏拖动 + 列表到底下拉，见 ImeInsetDragController）。
+    // 手指驱动的键盘上拉/收起（输入栏拖动 + 列表到底上拉，见 ImeInsetDragController）。
+    // 必须声明在 imeInsetPx 之前：拖动/落位期间平滑层要 snap 跟随（forceSnap）。
     val imeDragController = rememberImeInsetDragController(
         onPrepareShow = {
             imeController.requestFocusSilently { chatInputFocusRequester.requestFocus() }
@@ -626,6 +618,31 @@ internal fun ChatDetailMiuix(
             imeController.serveAfterInsetVisible()
         },
     )
+    val imeInsetPx: () -> Int = rememberSmoothedImeHeightPx(
+        rawPxProvider = {
+        val raw = currentImePx()
+        // 冲顶上界（静态，无动画）：服务端 frame（WM 推送那一刻就带着缩窗后的真实
+        // 键盘顶，动画值要等动画结束才看到）优先；反射拿不到时用差分学到的稳态兜底。
+        val serverPx = serverImeHeightPx(composerView)
+        val bound = if (serverPx > 0) serverPx else imeSettlePx
+        val clamped = if (bound > 0 && raw > bound) bound else raw
+        // 键盘位冻结（静态，无动画）：面板从键盘切来后 raw 未追上前，输入区钉在快照
+        //——insets 迟到/爬升都不会把输入区拽下去；raw 追上即自然接管。
+        if (panelImeSnapshotPx > 0 && clamped < panelImeSnapshotPx) panelImeSnapshotPx else clamped
+        },
+        forceSnap = { imeDragController.isBusy },
+    )
+    // 「键盘位」占位高度——唯一的位置真源：键盘 insets（面板期间=快照）/ 面板实测高 / 安全区，取最大。
+    // 列表视口底、输入区底、FAB 都只认它：三态互换天然连续，永远不会把两个占位相加。
+    // 预见性返回进行中：面板槽高已随手势收缩，占位只认它（同 M3E：冻结快照
+    // 是给面板↔键盘互换用的，手势是把面板送走）。
+    // 面板预见性返回进度（0=就位，1=完全拖出）：手势逐帧 snap（跟手）；
+    // ChatComposerPanel 用它驱动面板槽高（复用键盘位机制），occupant/麦克风同步跟随。
+    val panelBackProgress = remember { Animatable(0f) }
+    val occupantPx: () -> Int = {
+        val ime = if (panelBackProgress.value > 0f) 0 else imeInsetPx()
+        maxOf(ime, panelHeightPx, navBottomPx)
+    }
     // 打开面板前记录键盘是否展开：关闭面板时若之前是展开状态则恢复键盘，否则保持收起不动 IME。
     var imeWasVisibleBeforePanel by remember { mutableStateOf(false) }
     val onTogglePanel: (ChatPanel) -> Unit = { target ->
@@ -735,7 +752,10 @@ internal fun ChatDetailMiuix(
     // 气泡/表情/附件长按菜单：LocalGlassMenu 下发给页面内触发方；host 放在页面 Box 末尾，
     // 位于 NavDisplay 内容层（返回处理器注册在页面处理器之后 → 返回先关菜单再退出页面）。
     CompositionLocalProvider(LocalGlassMenu provides glassMenu) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier
+        .fillMaxSize()
+        // 拖放目标挂页面根：厂商框架要求拖入区有接收者才放行跨应用拖拽。
+        .then(chatMediaDropModifier(onExternalContent) { mediaDragHover = it })) {
     CompositionLocalProvider(
         LocalMessageMenuAction provides { action, menuMessage ->
             if (action == MessageMenuAction.ADD_TO_FAVORITE) {
@@ -1128,6 +1148,11 @@ internal fun ChatDetailMiuix(
                                 imeController = imeController,
                                 inputFocusRequester = chatInputFocusRequester,
                                 onStartVoiceRecord = onStartVoiceRecord,
+                                onClipboardImagePaste = onClipboardImagePaste,
+                                mediaDragHover = mediaDragHover,
+                                onImeImageCommit = { uri ->
+                                    onExternalContent(listOf(uri), null)
+                                },
                             )
                         },
                         panel = {
@@ -2740,6 +2765,12 @@ private fun ChatInputBarMiuix(
     imeController: ChatImeController,
     inputFocusRequester: FocusRequester? = null,
     onStartVoiceRecord: () -> Unit = {},
+    /** 长按「粘贴」拦截：剪贴板含图片 → 图片进待发条；false = 默认文本粘贴。 */
+    onClipboardImagePaste: () -> Boolean = { false },
+    /** 拖放悬停：输入胶囊高亮提示「可放到这」。 */
+    mediaDragHover: Boolean = false,
+    /** IME commitContent（Gboard 剪贴板图片等）：仅新版 state 文本框支持，图片转待发条。 */
+    onImeImageCommit: (android.net.Uri) -> Unit = {},
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -2778,6 +2809,26 @@ private fun ChatInputBarMiuix(
         }
     }
 
+    // state 版文本框没有 onValueChange：观察文本变化做 @ 面板开合；刚唤起时收键盘
+    // + 清焦点（避免「focused 但 IME 已关」坏状态，同 Material 版本）。
+    LaunchedEffect(composer, isGroup) {
+        snapshotFlow { composer.textFieldState.text.toString() }.collect { newText ->
+            if (composer.onUserTextObserved(newText, isGroup)) {
+                keyboardController?.hide()
+                focusManager.clearFocus()
+            }
+        }
+    }
+
+    // 长按工具栏拦截：剪贴板含图片时「粘贴」= 图片进待发条（见 ImagePasteTextToolbar）。
+    val platformTextToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
+    val imagePasteToolbar = androidx.compose.runtime.remember(platformTextToolbar, onClipboardImagePaste) {
+        ImagePasteTextToolbar(platformTextToolbar, onClipboardImagePaste)
+    }
+    // 包裹根布局给文本框提供拦截后的工具栏（块内不重排缩进）。
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalTextToolbar provides imagePasteToolbar,
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2817,6 +2868,7 @@ private fun ChatInputBarMiuix(
                 // 面板占位时禁用（面板与键盘互斥，手势不得抢位）。
                 .imeDragGestures(
                     imeDrag,
+                    imeVisible = { imeController.isImeVisibleNow() },
                     enabled = { allowImeDrag && composer.panel == ChatPanel.None },
                 )
                 // 玻璃模式：顶栏按钮同款材质/描边的玻璃面板；否则不透明 surfaceContainerHigh。
@@ -2840,26 +2892,39 @@ private fun ChatInputBarMiuix(
                             .background(colorScheme.surfaceContainerHigh)
                     },
                 )
+                // 拖放悬停：主题色描边高亮「可放到这」。
+                .then(
+                    if (mediaDragHover) {
+                        Modifier.border(2.dp, colorScheme.primary, RoundedCornerShape(22.dp))
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(start = 14.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(
-                value = composer.textValue,
-                onValueChange = { newValue ->
-                    // 输入 @ 唤起成员面板前先收起键盘（同 Material 版本）。
-                    val willOpenAt = isGroup &&
-                        (newValue.text.endsWith("@") || newValue.text.endsWith("＠")) &&
-                        newValue.text.length > composer.text.length
-                    if (willOpenAt) {
-                        // 保留 hide；同时清焦点，避免「focused 但 IME 已关」的坏状态
-                        // （系统 HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR 后不再有 onRequestShow）。
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    }
-                    composer.onValueChange(newValue, isGroup)
-                },
+                state = composer.textFieldState,
                 modifier = Modifier
                     .weight(1f)
+                    // IME commitContent 通道（Gboard 剪贴板图片等）：图片转待发条并消费，
+                    // 其余原样返回（commit 返回 false，行为与无接收器时一致）。
+                    .contentReceiver(
+                        ReceiveContentListener { content ->
+                            val clipData = content.clipEntry.clipData
+                            if (clipData != null &&
+                                clipData.description.hasMimeType("image/*")
+                            ) {
+                                (0 until clipData.itemCount)
+                                    .map { clipData.getItemAt(it).uri }
+                                    .firstOrNull { it != null }
+                                    ?.let(onImeImageCommit)
+                                null
+                            } else {
+                                content
+                            }
+                        },
+                    )
                     .padding(vertical = 10.dp)
                     // 「已聚焦但键盘被系统收起」时按下重新请求键盘。
                     // 只在已聚焦时请求：未聚焦的按住（拖动/长按）不该在 down 就拉起
@@ -2909,12 +2974,18 @@ private fun ChatInputBarMiuix(
                     },
                 // 显式 lineHeight：保证空态占位符与有文本时的输入框高度一致。
                 textStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = colorScheme.onSurface),
-                onTextLayout = { lineCount = it.lineCount },
+                onTextLayout = { getResult ->
+                    val layout = getResult()
+                    if (layout != null) lineCount = layout.lineCount
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submit() }),
-                maxLines = 4,
+                onKeyboardAction = KeyboardActionHandler { submit() },
+                lineLimits = TextFieldLineLimits.MultiLine(
+                    minHeightInLines = 1,
+                    maxHeightInLines = 4,
+                ),
                 cursorBrush = SolidColor(colorScheme.primary),
-                decorationBox = { innerTextField ->
+                decorator = TextFieldDecorator { innerTextField ->
                     if (composer.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.chat_input_hint),
@@ -3007,6 +3078,7 @@ private fun ChatInputBarMiuix(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -3018,7 +3090,7 @@ private fun ChatRecordBubbleMiuix(
 ) {
     val navigator = LocalNavigator.current
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
-    val onRecordClick = onChatRecordBubbleClick(message) { route -> navigator.push(route) }
+    val onRecordClick = onChatRecordBubbleClick(message) { route -> openPanePage(navigator, route) }
     val count = message.chatRecordCount.coerceAtLeast(message.chatRecordSummary.size)
     Column(
         modifier = Modifier
@@ -3213,7 +3285,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
             context = context,
             message = message,
             thumbnailPath = thumbPath.orEmpty(),
-        ) { route -> navigator.push(route) }
+        ) { route -> openPanePage(navigator, route) }
     }
     Box(
         modifier = Modifier

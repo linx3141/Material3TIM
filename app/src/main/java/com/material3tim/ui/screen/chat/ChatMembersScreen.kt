@@ -118,7 +118,7 @@ fun ChatMembersScreen(chatId: String) {
         }
     }
 
-    val onBack: () -> Unit = { navigator.pop() }
+    val onBack: () -> Unit = rememberPaneBack { navigator.pop() }
     // 点击任意成员卡片（群主/管理员/普通成员、含搜索结果）→ 用户资料页（与聊天页点头像同款）。
     val onOpenMemberProfile: (ChatMember) -> Unit = { member ->
         if (member.uid.isBlank() && member.uin.isBlank()) {
@@ -128,13 +128,12 @@ fun ChatMembersScreen(chatId: String) {
                 Toast.LENGTH_SHORT,
             ).show()
         } else {
-            navigator.push(
-                Route.ContactDetail(
-                    contactId = "",
-                    chatId = chatId,
-                    uid = member.uid,
-                    uin = member.uin,
-                ),
+            openPaneProfile(
+                navigator,
+                contactId = "",
+                chatId = chatId,
+                uid = member.uid,
+                uin = member.uin,
             )
         }
     }

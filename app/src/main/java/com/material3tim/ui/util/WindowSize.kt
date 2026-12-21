@@ -1,14 +1,14 @@
 package com.material3tim.ui.util
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalWindowInfo
+import com.material3tim.ui.screen.chat.AppWindowMetrics
+import com.material3tim.ui.screen.chat.isSplitPaneWidth
 
+/**
+ * 宽屏（双栏/rail）判定：读 [AppWindowMetrics]（MainScreen 根布局实测写入的快照）。
+ * 不再用 LocalWindowInfo：其 containerSize 在宿主里不随折叠/展开可靠更新。
+ */
 @Composable
 fun shouldShowSplitPane(): Boolean {
-    val windowInfo = LocalWindowInfo.current
-    val deviceDensity = LocalResources.current.displayMetrics.density
-    val widthDp = windowInfo.containerSize.width / deviceDensity
-    val heightDp = windowInfo.containerSize.height / deviceDensity
-    return widthDp >= 840f || (widthDp >= 600f && heightDp / widthDp < 1.2f)
+    return isSplitPaneWidth(AppWindowMetrics.widthDp, AppWindowMetrics.heightDp)
 }

@@ -46,6 +46,8 @@ import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.chat.openChatDetail
+import com.material3tim.ui.screen.chat.rememberPaneBack
 
 /**
  * 群聊页（Material 3 Expressive 风格）：
@@ -67,7 +69,7 @@ fun GroupChatsMaterial(groupChats: List<ChatItem>) {
                 title = { Text(stringResource(R.string.group_chats_title)) },
                 navigationIcon = {
                     TopBarBackButton(
-                        onClick = { navigator.pop() },
+                        onClick = rememberPaneBack { navigator.pop() },
                         contentDescription = stringResource(R.string.back),
                     )
                 },
@@ -116,7 +118,7 @@ fun GroupChatsMaterial(groupChats: List<ChatItem>) {
                 items(groupChats, key = { it.id }) { chat ->
                     GroupChatCardMaterial(
                         chat = chat,
-                        onClick = { navigator.push(Route.ChatDetail(chat.id)) },
+                        onClick = { openChatDetail(navigator, chat.id) },
                     )
                 }
             }
